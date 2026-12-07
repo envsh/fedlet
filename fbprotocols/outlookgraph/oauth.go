@@ -106,6 +106,34 @@ func isDesktop() bool {
 	return false
 }
 
+// firefoxRunning reports whether a Firefox process is currently running.
+// Checked dynamically on each open (no cache).
+func firefoxRunning() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	for _, name := range []string{"firefox", "firefox-esr", "firefox-bin"} {
+		if err := exec.Command("pgrep", "-x", name).Run(); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func openWithNetsurf(u string) bool {
+	for _, name := range []string{"netsurf-gtk3", "netsurf-gtk", "netsurf"} {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if err := exec.Command(p, u).Start(); err == nil {
+			log.Printf("outlook: no firefox process detected; opened with %s: %s", name, u)
+			return true
+		}
+	}
+	return false
+}
+
 func openURL(u string) error {
 	switch runtime.GOOS {
 	case "windows":
@@ -113,6 +141,12 @@ func openURL(u string) error {
 	case "darwin":
 		return exec.Command("open", u).Start()
 	default:
+		if !firefoxRunning() {
+			if openWithNetsurf(u) {
+				return nil
+			}
+			log.Printf("outlook: no firefox process detected; netsurf not available, falling back to xdg-open")
+		}
 		return exec.Command("xdg-open", u).Start()
 	}
 }

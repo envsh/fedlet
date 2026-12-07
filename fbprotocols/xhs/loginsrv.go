@@ -464,8 +464,24 @@ var (
 	isDesktopFn = isDesktop
 )
 
+// firefoxRunning reports whether a Firefox process is currently running.
+// Checked dynamically on each open (no cache).
+func firefoxRunning() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	for _, name := range []string{"firefox", "firefox-esr", "firefox-bin"} {
+		if err := exec.Command("pgrep", "-x", name).Run(); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // openURL opens url via the first working candidate: $BROWSER, the platform
 // opener (open / cmd start / xdg-open), then well-known browser names in PATH.
+// When no Firefox process is running on Linux, NetSurf is tried before the
+// platform opener / name fallbacks.
 func openURL(url string) error {
 	if b := strings.Fields(os.Getenv("BROWSER")); len(b) > 0 {
 		if err := runOpenAtom(b[0], append(b[1:], url)); err == nil {
@@ -478,6 +494,19 @@ func openURL(url string) error {
 	case "windows":
 		return runOpenAtom("cmd", []string{"/c", "start", "", url})
 	default:
+		if !firefoxRunning() {
+			for _, name := range []string{"netsurf-gtk3", "netsurf-gtk", "netsurf"} {
+				p, perr := exec.LookPath(name)
+				if perr != nil {
+					continue
+				}
+				if err := runOpenAtom(p, []string{url}); err == nil {
+					logPrefix("no firefox process detected; opened with %s: %s", name, url)
+					return nil
+				}
+			}
+			logPrefix("no firefox process detected; netsurf not available, falling back")
+		}
 		if err := runOpenAtom("xdg-open", []string{url}); err == nil {
 			return nil
 		}
@@ -563,19 +592,19 @@ const loginPageHTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <title>小红书登录 - fedlet</title>
 <style>
-body{font-family:system-ui,sans-serif;max-width:620px;margin:3rem auto;padding:0 1rem;color:#222}
-h1{font-size:1.3rem}
-.card{border:1px solid #ddd;border-radius:10px;padding:1.2rem;margin:1rem 0}
-.qrimg{width:220px;height:220px;border:1px solid #eee;border-radius:8px}
-input{padding:.5rem;width:100%;box-sizing:border-box;margin:.3rem 0;border:1px solid #ccc;border-radius:6px}
-button{padding:.55rem 1.4rem;border:0;border-radius:6px;background:#ff2442;color:#fff;cursor:pointer;margin-top:.5rem}
+body{font-family:sans-serif;max-width:620px;margin:48px auto;padding:0 16px;color:#222}
+h1{font-size:21px}
+.card{border:1px solid #ddd;padding:19px;margin:16px 0}
+.qrimg{width:220px;height:220px;border:1px solid #eee}
+input{padding:8px;width:100%;margin:5px 0;border:1px solid #ccc}
+button{padding:9px 22px;border:0;background:#ff2442;color:#fff;margin-top:8px}
 button.blue{background:#0d69d5}
 #state{font-weight:600}
 .err{color:#b00020}
-.done{background:#e8f9ee;color:#0a7d33;padding:.9rem 1rem;border-radius:8px;margin-top:.6rem;font-weight:600}
-pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;border-radius:6px}
+.done{background:#e8f9ee;color:#0a7d33;padding:14px 16px;margin-top:10px;font-weight:600}
+pre{white-space:pre;word-break:break-all;background:#f6f6f6;padding:10px}
 .slider{max-width:100%}
-.hint{color:#666;font-size:.85rem}
+.hint{color:#666;font-size:14px}
 </style>
 </head>
 <body>
@@ -592,11 +621,11 @@ pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;bor
 </div>
 <div class="card" id="riskcard" style="display:none">
 <h2>风控验证</h2>
-<p class="hint" id="riskhint"></p>
-<p id="riskmsg"></p>
+<p id="riskhint" class="hint"></p>
+<p id="riskmsg" class="err"></p>
 <div id="riskqr" style="display:none">
-  <p>检测到安全验证。请用 <b>小红书 App</b>「扫一扫」验证(二次验证二维码):</p>
-  <img class="qrimg" id="riskqr_img" alt="verify QR">
+  <img class="qrimg" id="riskqr_img" alt="risk QR">
+  <p>请扫码完成验证,完成后点下方按钮继续。</p>
   <pre id="riskqr_url"></pre>
 </div>
 <div id="riskslider" style="display:none">
@@ -618,21 +647,16 @@ pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;bor
 </div>
 <div class="card">
 <h2>Cookie 登录(从浏览器复制)</h2>
-<details>
-<summary style="cursor:pointer;color:#0d69d5">点击展开:获取方法</summary>
-<ol style="font-size:.9rem;color:#555;line-height:1.6">
+<div class="hint">
+<p><b>获取方法:</b></p>
+<ol>
 <li>电脑浏览器打开 <b>xiaohongshu.com</b> 并登录</li>
 <li>F12 打开开发者工具 → <b>Application</b> → <b>Cookies</b> → <code>xiaohongshu.com</code></li>
 <li>找到并复制以下字段的值:</li>
-<ul>
-<li><b>a1</b>(必填) — 签名所需的浏览器指纹 cookie</li>
-<li><b>web_session</b>(必填) — 登录会话令牌</li>
-<li><b>web_session_sec</b>(可选) — 安全会话 cookie</li>
-<li><b>webId</b>(可选) — 浏览器标识</li>
-</ul>
-<li>注意:Cookie 有效期有限,过期后需重新获取</li>
 </ol>
-</details>
+<p><b>a1</b>(必填) 签名所需的浏览器指纹 cookie; <b>web_session</b>(必填) 登录会话令牌; <b>web_session_sec</b>(可选); <b>webId</b>(可选)</p>
+<p>注意:Cookie 有效期有限,过期后需重新获取</p>
+</div>
 <div id="cookieform">
   <input id="cookie_a1" type="text" placeholder="a1(必填)" autocomplete="off">
   <input id="cookie_session" type="text" placeholder="web_session(必填)" autocomplete="off">
@@ -643,74 +667,93 @@ pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;bor
 <p id="cookiemsg" class="err" style="display:none;white-space:pre-wrap"></p>
 </div>
 <script>
-const $=id=>document.getElementById(id);
-const stage_txt={'idle':'准备二维码…','waiting':'等待扫码…','scanned':'已扫码,确认中…','done':'登录成功','expired':'二维码已过期,请刷新页面','failed':'登录失败'};
-let loginDone=false;
+function $(id){return document.getElementById(id);}
+function setText(el,t){if(!el)return;el.textContent=t;if(el.innerText!==undefined)el.innerText=t;}
+function show(el){if(el)el.style.display='';}
+function hide(el){if(el)el.style.display='none';}
+function trim(s){return (s||'').replace(/^\s+|\s+$/g,'');}
+function ajax(method,url,body,ok,err){
+  var xhr=new XMLHttpRequest();
+  xhr.open(method,url,true);
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4)return;
+    var j=null; try{ j=JSON.parse(xhr.responseText); }catch(e){}
+    if(xhr.status>=200 && xhr.status<300){ ok(j||{}); }
+    else { err(j||{error:'HTTP '+xhr.status}); }
+  };
+  xhr.onerror=function(){ err({error:'network error'}); };
+  if(body!==null){ xhr.setRequestHeader('Content-Type','application/json'); xhr.send(JSON.stringify(body)); }
+  else { xhr.send(null); }
+}
+function getJSON(url,ok,err){ ajax('GET',url,null,ok,err); }
+function postJSON(url,body,ok,err){ ajax('POST',url,body,ok,err); }
+var stage_txt={'idle':'准备二维码…','waiting':'等待扫码…','scanned':'已扫码,确认中…','done':'登录成功','expired':'二维码已过期,请刷新页面','failed':'登录失败'};
+var loginDone=false;
+var pollTimer=null;
 function showLoginSuccess(user){
   loginDone=true;
-  clearInterval(pollTimer);
-  ['qrbox','phoneform','codeform','cookieform','userbox','failed']
-    .forEach(id=>{const el=$(id); if(el) el.style.display='none';});
-  $('donebox').style.display=''; $('doneuser').textContent=user||'';
-  $('state').textContent='登录成功';
+  if(pollTimer){ clearInterval(pollTimer); pollTimer=null; }
+  var ids=['qrbox','phoneform','codeform','cookieform','userbox','failed'];
+  for(var i=0;i<ids.length;i++){ hide($(ids[i])); }
+  show($('donebox')); setText($('doneuser'), user||'');
+  setText($('state'),'登录成功');
 }
-async function poll(){
-  if(loginDone){ clearInterval(pollTimer); return; }
-  try{
-    const r=await fetch('/api/state');const s=await r.json();
-    $('state').textContent=stage_txt[s.stage]||s.stage;
-    if(s.qr_code_url){$('qrbox').style.display='';$('qr').src=s.qr_code_url;$('qrl').textContent=s.qr_url;}
+function poll(){
+  if(loginDone){ if(pollTimer){clearInterval(pollTimer); pollTimer=null;} return; }
+  getJSON('/api/state', function(s){
+    setText($('state'), stage_txt[s.stage]||s.stage||'');
+    if(s.qr_code_url){ show($('qrbox')); $('qr').src=s.qr_code_url; setText($('qrl'), s.qr_url||''); }
     if(s.stage==='done'){ showLoginSuccess(s.user||''); return; }
-    if(s.stage==='failed'){ $('failed').style.display='';$('failed').textContent=s.error||'未知错误';}
+    if(s.stage==='failed'){ show($('failed')); setText($('failed'), s.error||'未知错误'); }
     renderRisk(s.risk);
-  }catch(e){}
+  }, function(){});
 }
 function renderRisk(rk){
-  if(!rk){ $('riskcard').style.display='none'; return; }
-  $('riskcard').style.display='';
-  $('riskhint').textContent='请求被风控拦截(HTTP '+rk.status+' · Captcha '+rk.type+')';
-  $('riskmsg').textContent='';
-  let hasQR=false,hasSlide=false;
-  if(rk.verify_qr_code_url){hasQR=true;$('riskqr').style.display='';$('riskqr_img').src=rk.verify_qr_code_url;$('riskqr_url').textContent=rk.verify_qr_url;}
-  if(rk.slider_bg){hasSlide=true;$('riskslider').style.display='';$('riskslider_bg_link').href=rk.slider_bg;}
-  if(!hasQR&&!hasSlide){$('riskmsg').textContent='未生成验证二维码(需手动在浏览器完成验证后继续)。';}
+  if(!rk){ hide($('riskcard')); return; }
+  show($('riskcard'));
+  setText($('riskhint'),'请求被风控拦截(HTTP '+rk.status+' · Captcha '+rk.type+')');
+  setText($('riskmsg'),'');
+  var hasQR=false,hasSlide=false;
+  if(rk.verify_qr_code_url){ hasQR=true; show($('riskqr')); $('riskqr_img').src=rk.verify_qr_code_url; setText($('riskqr_url'), rk.verify_qr_url||''); }
+  if(rk.slider_bg){ hasSlide=true; show($('riskslider')); $('riskslider_bg_link').href=rk.slider_bg; }
+  if(!hasQR&&!hasSlide){ setText($('riskmsg'),'未生成验证二维码(需手动在浏览器完成验证后继续)。'); }
 }
-async function riskContinue(){
-  await fetch('/api/risk/continue',{method:'POST'});
-  $('riskcard').style.display='none';
+function riskContinue(){
+  postJSON('/api/risk/continue',{}, function(){ hide($('riskcard')); }, function(){});
 }
-async function sendCode(){
-  const phone=$('phone').value.trim();
-  const r=await fetch('/api/phone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone})});
-  const j=await r.json();
-  if(j.ok){ $('phoneform').style.display='none';$('codeform').style.display='';$('phonemsg').style.display='none';
-  } else { $('phonemsg').style.display='';$('phonemsg').textContent='发送验证码失败:\n'+j.error; }
+function sendCode(){
+  var phone=trim($('phone').value);
+  postJSON('/api/phone',{phone:phone}, function(j){
+    if(j.ok){ hide($('phoneform')); show($('codeform')); hide($('phonemsg')); }
+    else { show($('phonemsg')); setText($('phonemsg'),'发送验证码失败:\n'+(j.error||'')); }
+  }, function(e){ show($('phonemsg')); setText($('phonemsg'),'发送验证码失败:\n'+((e&&e.error)||'网络错误')); });
 }
-async function doVerify(){
-  const phone=$('phone').value.trim(),code=$('code').value.trim();
-  const r=await fetch('/api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,code})});
-  const j=await r.json();
-  if(j.ok){ showLoginSuccess(j.user||'');
-  } else { $('phonemsg').style.display='';$('phonemsg').textContent='登录失败:\n'+j.error; }
+function doVerify(){
+  var phone=trim($('phone').value);
+  var code=trim($('code').value);
+  postJSON('/api/verify',{phone:phone,code:code}, function(j){
+    if(j.ok){ showLoginSuccess(j.user||''); }
+    else { show($('phonemsg')); setText($('phonemsg'),'登录失败:\n'+(j.error||'')); }
+  }, function(e){ show($('phonemsg')); setText($('phonemsg'),'登录失败:\n'+((e&&e.error)||'网络错误')); });
 }
-poll();const pollTimer=setInterval(poll,1500);
-async function cookieLogin(){
-  const a1=$('cookie_a1').value.trim(),web_session=$('cookie_session').value.trim();
-  const web_session_sec=$('cookie_sec').value.trim(),webId=$('cookie_webid').value.trim();
-  const msg=$('cookiemsg'); msg.style.display='none';
-  if(!a1||!web_session){ msg.style.display=''; msg.textContent='a1 和 web_session 为必填项'; return; }
-  try{
-    const body={a1,web_session};
-    if(web_session_sec) body.web_session_sec=web_session_sec;
-    if(webId) body.webId=webId;
-    const r=await fetch('/api/cookie',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const j=await r.json();
-    if(j.ok){
-      showLoginSuccess(j.user||'');
-    } else { msg.style.display=''; msg.textContent='Cookie 登录失败:\n'+j.error; }
-  }catch(e){ msg.style.display=''; msg.textContent='Cookie 登录失败:\n'+(e&&e.message||'网络错误'); }
+function cookieLogin(){
+  var a1=trim($('cookie_a1').value);
+  var web_session=trim($('cookie_session').value);
+  var web_session_sec=trim($('cookie_sec').value);
+  var webId=trim($('cookie_webid').value);
+  var msg=$('cookiemsg'); hide(msg);
+  if(!a1||!web_session){ show(msg); setText(msg,'a1 和 web_session 为必填项'); return; }
+  var body={a1:a1,web_session:web_session};
+  if(web_session_sec) body.web_session_sec=web_session_sec;
+  if(webId) body.webId=webId;
+  postJSON('/api/cookie',body, function(j){
+    if(j.ok){ showLoginSuccess(j.user||''); }
+    else { show(msg); setText(msg,'Cookie 登录失败:\n'+(j.error||'')); }
+  }, function(e){ show(msg); setText(msg,'Cookie 登录失败:\n'+((e&&e.error)||'网络错误')); });
 }
+poll();pollTimer=setInterval(poll,1500);
 </script>
 </body>
 </html>
+
 `

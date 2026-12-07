@@ -6,20 +6,20 @@ const loginPageHTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <title>哔哩哔哩登录 - fedlet</title>
 <style>
-body{font-family:system-ui,sans-serif;max-width:600px;margin:3rem auto;padding:0 1rem;color:#222}
-h1{font-size:1.3rem}
-h2{font-size:1.05rem}
-.card{border:1px solid #ddd;border-radius:10px;padding:1.2rem;margin:1rem 0}
-.qrimg{width:220px;height:220px;border:1px solid #eee;border-radius:8px}
-input{padding:.5rem;width:100%;box-sizing:border-box;margin:.3rem 0;border:1px solid #ccc;border-radius:6px}
-button{padding:.55rem 1.4rem;border:0;border-radius:6px;background:#00aeec;color:#fff;cursor:pointer;margin-top:.5rem}
+body{font-family:sans-serif;max-width:600px;margin:48px auto;padding:0 16px;color:#222}
+h1{font-size:21px}
+h2{font-size:17px}
+.card{border:1px solid #ddd;padding:19px;margin:16px 0}
+.qrimg{width:220px;height:220px;border:1px solid #eee}
+input{padding:8px;width:100%;margin:5px 0;border:1px solid #ccc}
+button{padding:9px 22px;border:0;background:#00aeec;color:#fff;margin-top:8px}
 button.blue{background:#0d69d5}
 #state{font-weight:600}
 .err{color:#b00020}
-.done{background:#e8f9ee;color:#0a7d33;padding:.9rem 1rem;border-radius:8px;margin-top:.6rem;font-weight:600}
+.done{background:#e8f9ee;color:#0a7d33;padding:14px 16px;margin-top:10px;font-weight:600}
 .ro{background:#f3f3f3;color:#555}
-pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;border-radius:6px}
-.hint{color:#666;font-size:.85rem;line-height:1.6}
+pre{white-space:pre;word-break:break-all;background:#f6f6f6;padding:10px}
+.hint{color:#666;font-size:14px;line-height:1.6}
 </style>
 </head>
 <body>
@@ -76,23 +76,20 @@ pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;bor
 </div>
 <div class="card">
 <h2>Cookie 登录(从浏览器复制)</h2>
-<details>
-<summary style="cursor:pointer;color:#0d69d5">点击展开:获取方法</summary>
-<ol class="hint">
+<div class="hint">
+<p><b>获取方法:</b></p>
+<ol>
 <li>电脑浏览器打开 <b>bilibili.com</b> 并登录</li>
 <li>F12 打开开发者工具 → <b>Application</b> → <b>Cookies</b> → <code>bilibili.com</code></li>
 <li>找到并复制以下字段的值:</li>
-<ul>
-<li><b>SESSDATA</b>(必填) — 登录会话令牌</li>
-<li><b>bili_jct</b>(必填) — CSRF 令牌</li>
-<li><b>DedeUserID</b>(可选) — 用户 UID</li>
-<li><b>DedeUserID__ckMd5</b>(可选) — UID 校验值</li>
-</ul>
+</ol>
+<p><b>SESSDATA</b>(必填) 登录会话令牌; <b>bili_jct</b>(必填) CSRF 令牌; <b>DedeUserID</b>(可选); <b>DedeUserID__ckMd5</b>(可选)</p>
+<ol>
 <li>refresh_token:F12 → Console,执行 <code>localStorage.getItem('ac_time_value')</code> 回车,
   复制返回值(双引号内)→ 用于会话续期(可选)</li>
 <li>注意:SESSDATA 有效期约 30 天,过期后可再行获取;有 refresh_token 时可自动续期</li>
 </ol>
-</details>
+</div>
 <div id="cookieform">
   <input id="cookie_sessdata" type="text" placeholder="SESSDATA(必填)" autocomplete="off">
   <input id="cookie_jct" type="text" placeholder="bili_jct(必填)" autocomplete="off">
@@ -104,137 +101,147 @@ pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;bor
 <p id="cookiemsg" class="err" style="display:none;white-space:pre-wrap"></p>
 </div>
 <script>
-const $=id=>document.getElementById(id);
-const stage_txt={'idle':'准备二维码…','waiting':'等待扫码…','scanned':'已扫码,确认中…','done':'登录成功','expired':'二维码已过期,请刷新页面','failed':'登录失败'};
-let loginDone=false;
+function $(id){return document.getElementById(id);}
+function setText(el,t){if(!el)return;el.textContent=t;if(el.innerText!==undefined)el.innerText=t;}
+function show(el){if(el)el.style.display='';}
+function hide(el){if(el)el.style.display='none';}
+function trim(s){return (s||'').replace(/^\s+|\s+$/g,'');}
+function ajax(method,url,body,ok,err){
+  var xhr=new XMLHttpRequest();
+  xhr.open(method,url,true);
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4)return;
+    var j=null; try{ j=JSON.parse(xhr.responseText); }catch(e){}
+    if(xhr.status>=200 && xhr.status<300){ ok(j||{}); }
+    else { err(j||{error:'HTTP '+xhr.status}); }
+  };
+  xhr.onerror=function(){ err({error:'network error'}); };
+  if(body!==null){ xhr.setRequestHeader('Content-Type','application/json'); xhr.send(JSON.stringify(body)); }
+  else { xhr.send(null); }
+}
+function getJSON(url,ok,err){ ajax('GET',url,null,ok,err); }
+function postJSON(url,body,ok,err){ ajax('POST',url,body,ok,err); }
+var stage_txt={'idle':'准备二维码…','waiting':'等待扫码…','scanned':'已扫码,确认中…','done':'登录成功','expired':'二维码已过期,请刷新页面','failed':'登录失败'};
+var loginDone=false;
+var pollTimer=null;
 function showLoginSuccess(user){
   loginDone=true;
-  clearInterval(pollTimer);
-  ['pwform','phoneform','smscodeform','cookieform','qrbox','userbox','failed']
-    .forEach(id=>{const el=$(id); if(el) el.style.display='none';});
-  $('donebox').style.display=''; $('doneuser').textContent=user||'';
-  $('state').textContent='登录成功';
+  if(pollTimer){ clearInterval(pollTimer); pollTimer=null; }
+  var ids=['pwform','phoneform','smscodeform','cookieform','qrbox','userbox','failed'];
+  for(var i=0;i<ids.length;i++){ hide($(ids[i])); }
+  show($('donebox')); setText($('doneuser'), user||'');
+  setText($('state'),'登录成功');
 }
-async function poll(){
-  if(loginDone){ clearInterval(pollTimer); return; }
-  try{
-    const r=await fetch('/api/state');const s=await r.json();
-    $('state').textContent=stage_txt[s.stage]||s.stage;
-    if(s.qr_code_url){$('qrbox').style.display='';$('qr').src=s.qr_code_url;$('qrl').textContent=s.qr_url;}
+function poll(){
+  if(loginDone){ if(pollTimer){clearInterval(pollTimer); pollTimer=null;} return; }
+  getJSON('/api/state', function(s){
+    setText($('state'), stage_txt[s.stage]||s.stage||'');
+    if(s.qr_code_url){ show($('qrbox')); $('qr').src=s.qr_code_url; setText($('qrl'), s.qr_url||''); }
     if(s.stage==='done'){ showLoginSuccess(s.user||''); return; }
-    if(s.stage==='failed'){ $('failed').style.display='';$('failed').textContent=s.error||'未知错误';}
-  }catch(e){}
+    if(s.stage==='failed'){ show($('failed')); setText($('failed'), s.error||'未知错误'); }
+  }, function(){});
 }
-async function doPassword(){
-  const username=$('username').value.trim(),password=$('password').value;
-  const validate=$('geetest_validate').value.trim(),challenge=$('geetest_challenge').value.trim(),seccode=$('geetest_seccode').value.trim();
-  const msg=$('pwmsg'); msg.style.display='none';
-  if(!username||!password){ msg.style.display=''; msg.textContent='请输入用户名和密码'; return; }
-  try{
-    const r=await fetch('/api/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password,validate,challenge,seccode})});
-    const j=await r.json();
+function doPassword(){
+  var username=trim($('username').value);
+  var password=$('password').value;
+  var validate=trim($('geetest_validate').value);
+  var challenge=trim($('geetest_challenge').value);
+  var seccode=trim($('geetest_seccode').value);
+  var msg=$('pwmsg'); hide(msg);
+  if(!username||!password){ show(msg); setText(msg,'请输入用户名和密码'); return; }
+  postJSON('/api/password',{username:username,password:password,validate:validate,challenge:challenge,seccode:seccode}, function(j){
     if(j.ok){ showLoginSuccess(j.user||''); }
-    else { msg.style.display=''; msg.textContent='密码登录失败:\n'+j.error; }
-  }catch(e){ msg.style.display=''; msg.textContent='密码登录失败:\n'+(e&&e.message||'网络错误'); }
+    else { show(msg); setText(msg,'密码登录失败:\n'+(j.error||'')); }
+  }, function(e){ show(msg); setText(msg,'密码登录失败:\n'+((e&&e.error)||'网络错误')); });
 }
-async function doSmsCaptcha(){
-  const msg=$('smsmsg'); msg.style.display='none';
-  try{
-    const r=await fetch('/api/smscaptcha',{method:'POST'});
-    const j=await r.json();
+function doSmsCaptcha(cb){
+  var msg=$('smsmsg'); hide(msg);
+  postJSON('/api/smscaptcha',{}, function(j){
     $('sms_token').value=j.token||'';
     $('sms_gt').value=j.gt||'';
     $('sms_challenge').value=j.challenge||'';
-    if(!j.ok){ msg.style.display=''; msg.textContent='获取验证参数失败:\n'+(j.error||''); }
-    }catch(e){ msg.style.display=''; msg.textContent='获取验证参数失败:\n'+(e&&e.message||'网络错误'); }
+    if(!j.ok){ show(msg); setText(msg,'获取验证参数失败:\n'+(j.error||'')); }
+    if(cb) cb(j);
+  }, function(e){ show(msg); setText(msg,'获取验证参数失败:\n'+((e&&e.error)||'网络错误')); if(cb) cb(null); });
 }
-const GT_LOADERS=[
+var GT_LOADERS=[
   'https://static.geetest.com/static/js/gt.0.5.0.js',
   'https://static.geetest.com/static/tools/gt.js'
 ];
-function loadGtLoader(idx){
-  return new Promise((resolve,reject)=>{
-    if(typeof window.initGeetest==='function'){ resolve(); return; }
-    if(idx>=GT_LOADERS.length){ reject(new Error('名单内极验 loader 均加载失败')); return; }
-    const s=document.createElement('script'); s.src=GT_LOADERS[idx]; s.async=true;
-    const next=()=>loadGtLoader(idx+1).then(resolve,reject);
-    s.onload=()=>{ if(typeof window.initGeetest==='function') resolve(); else next(); };
-    s.onerror=next;
-    document.head.appendChild(s);
+var smsSliderObj=null;
+function loadGtScript(idx, done, fail){
+  if(typeof window.initGeetest==='function'){ done(); return; }
+  if(idx>=GT_LOADERS.length){ fail(new Error('名单内极验 loader 均加载失败')); return; }
+  var s=document.createElement('script'); s.src=GT_LOADERS[idx]; s.async=true;
+  s.onload=function(){ if(typeof window.initGeetest==='function') done(); else loadGtScript(idx+1,done,fail); };
+  s.onerror=function(){ loadGtScript(idx+1,done,fail); };
+  document.head.appendChild(s);
+}
+function startSmsSlider(){
+  var msg=$('smsmsg'); hide(msg);
+  doSmsCaptcha(function(j){
+    var gt=trim($('sms_gt').value);
+    var challenge=trim($('sms_challenge').value);
+    if(!gt||!challenge){ show(msg); setText(msg,'未取得 gt/challenge,请先点「仅获取极验参数」'); return; }
+    show($('sms_gtbox'));
+    loadGtScript(0, function(){
+      initGeetest({gt:gt,challenge:challenge,product:'bind',lang:'zh-cn',width:'100%',new_captcha:true,https:true,api_server:'api.geetest.com'}, function(obj){
+        smsSliderObj=obj;
+        smsSliderObj.onReady(function(){ smsSliderObj.verify(); });
+        smsSliderObj.onSuccess(function(){
+          var p=smsSliderObj.getValidate()||{};
+          if(!p.geetest_validate){ show(msg); setText(msg,'滑块通过但未取得 validate,请重试'); return; }
+          var seccode=p.geetest_seccode||(p.geetest_validate+'|jordan');
+          $('sms_validate').value=p.geetest_validate;
+          $('sms_challenge').value=p.geetest_challenge||challenge;
+          $('sms_seccode').value=seccode;
+          var pre=$('smspreview'); show(pre); setText(pre,'将提交(只读):\nvalidate='+p.geetest_validate+'\nchallenge='+(p.geetest_challenge||challenge)+'\nseccode='+seccode);
+          doSmsSend();
+        });
+      });
+    }, function(e){
+      hide($('sms_gtbox')); show(msg); setText(msg,'内嵌滑块不可用:\n'+((e&&e.message)||'网络错误')+'\n请按兜底方式:浏览器打开 bilibili.com 完成滑块,把 validate 粘贴到输入框后点「发送验证码(兜底)」。');
+    });
   });
 }
-let smsSliderObj=null;
-async function startSmsSlider(){
-  const msg=$('smsmsg'); msg.style.display='none';
-  try{
-    await doSmsCaptcha();
-    const gt=$('sms_gt').value.trim(), challenge=$('sms_challenge').value.trim();
-    if(!gt||!challenge){ msg.style.display=''; msg.textContent='未取得 gt/challenge,请先点「仅获取极验参数」'; return; }
-    $('sms_gtbox').style.display='';
-    await loadGtLoader(0);
-    initGeetest({
-      gt:gt, challenge:challenge, product:'bind', lang:'zh-cn', width:'100%',
-      new_captcha:true, https:true, api_server:'api.geetest.com'
-    },obj=>{
-      smsSliderObj=obj;
-      smsSliderObj.onReady(()=>smsSliderObj.verify());
-      smsSliderObj.onSuccess(()=>{
-        const p=smsSliderObj.getValidate()||{};
-        if(!p.geetest_validate){ msg.style.display=''; msg.textContent='滑块通过但未取得 validate,请重试'; return; }
-        const seccode=p.geetest_seccode||(p.geetest_validate+'|jordan');
-        $('sms_validate').value=p.geetest_validate;
-        $('sms_challenge').value=p.geetest_challenge||challenge;
-        $('sms_seccode').value=seccode;
-        const pre=$('smspreview'); pre.style.display=''; pre.textContent='将提交(只读):\n'+JSON.stringify({validate:p.geetest_validate,challenge:p.geetest_challenge||challenge,seccode},null,2);
-        doSmsSend();
-      });
-    });
-  }catch(e){
-    $('sms_gtbox').style.display='none';
-    msg.style.display=''; msg.textContent='内嵌滑块不可用:\n'+(e&&e.message||'网络错误')+'\n请按兜底方式:浏览器打开 bilibili.com 完成滑块,把 validate 粘贴到输入框后点「发送验证码(兜底)」。';
-  }
-}
-async function doSmsSend(){
-  const phone=$('sms_phone').value.trim(); const msg=$('smsmsg'); msg.style.display='none';
-  if(!phone){ msg.style.display=''; msg.textContent='请输入手机号'; return; }
-  const sms_validate=$('sms_validate').value.trim();
-  const sms_challenge=$('sms_challenge').value.trim();
-  const sms_seccode=$('sms_seccode').value.trim();
-  try{
-    const r=await fetch('/api/sms',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({phone,validate:sms_validate,challenge:sms_challenge,seccode:sms_seccode})});
-    const j=await r.json();
-    if(j.params||j.need_captcha){ const pre=$('smspreview'); pre.style.display=''; pre.textContent='将提交(只读):\n'+j.params; }
+function doSmsSend(){
+  var phone=trim($('sms_phone').value); var msg=$('smsmsg'); hide(msg);
+  if(!phone){ show(msg); setText(msg,'请输入手机号'); return; }
+  var sms_validate=trim($('sms_validate').value);
+  var sms_challenge=trim($('sms_challenge').value);
+  var sms_seccode=trim($('sms_seccode').value);
+  postJSON('/api/sms',{phone:phone,validate:sms_validate,challenge:sms_challenge,seccode:sms_seccode}, function(j){
+    if(j.params||j.need_captcha){ var pre=$('smspreview'); show(pre); setText(pre,'将提交(只读):\n'+(j.params||'')); }
     if(j.token){ $('sms_token').value=j.token; }
     if(j.challenge){ $('sms_challenge').value=j.challenge; }
     if(j.gt){ $('sms_gt').value=j.gt; }
-    if(j.ok){ $('phoneform').style.display='none'; $('smscodeform').style.display=''; msg.style.display='none'; }
-    else { msg.style.display=''; msg.textContent='发送短信失败:\n'+(j.error||'未知错误'); }
-  }catch(e){ msg.style.display=''; msg.textContent='发送短信失败:\n'+(e&&e.message||'网络错误'); }
+    if(j.ok){ hide($('phoneform')); show($('smscodeform')); hide(msg); }
+    else { show(msg); setText(msg,'发送短信失败:\n'+(j.error||'未知错误')); }
+  }, function(e){ show(msg); setText(msg,'发送短信失败:\n'+((e&&e.error)||'网络错误')); });
 }
-async function doSmsLogin(){
-  const phone=$('sms_phone').value.trim(),code=$('sms_code').value.trim(); const msg=$('smsmsg'); msg.style.display='none';
-  try{
-    const r=await fetch('/api/smslogin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,code})});
-    const j=await r.json();
+function doSmsLogin(){
+  var phone=trim($('sms_phone').value);
+  var code=trim($('sms_code').value);
+  var msg=$('smsmsg'); hide(msg);
+  postJSON('/api/smslogin',{phone:phone,code:code}, function(j){
     if(j.ok){ showLoginSuccess(j.user||''); }
-    else { msg.style.display=''; msg.textContent='短信登录失败:\n'+j.error; }
-  }catch(e){ msg.style.display=''; msg.textContent='短信登录失败:\n'+(e&&e.message||'网络错误'); }
+    else { show(msg); setText(msg,'短信登录失败:\n'+(j.error||'')); }
+  }, function(e){ show(msg); setText(msg,'短信登录失败:\n'+((e&&e.error)||'网络错误')); });
 }
-async function cookieLogin(){
-  const SESSDATA=$('cookie_sessdata').value.trim(),bili_jct=$('cookie_jct').value.trim();
-  const DedeUserID=$('cookie_dedeid').value.trim(),DedeUserID__ckMd5=$('cookie_ckmd5').value.trim();
-  const refresh_token=$('cookie_ft').value.trim();
-  const msg=$('cookiemsg'); msg.style.display='none';
-  if(!SESSDATA||!bili_jct){ msg.style.display=''; msg.textContent='SESSDATA 和 bili_jct 为必填项'; return; }
-  try{
-    const r=await fetch('/api/cookie',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({SESSDATA,bili_jct,DedeUserID,DedeUserID__ckMd5,refresh_token})});
-    const j=await r.json();
+function cookieLogin(){
+  var SESSDATA=trim($('cookie_sessdata').value);
+  var bili_jct=trim($('cookie_jct').value);
+  var DedeUserID=trim($('cookie_dedeid').value);
+  var DedeUserID__ckMd5=trim($('cookie_ckmd5').value);
+  var refresh_token=trim($('cookie_ft').value);
+  var msg=$('cookiemsg'); hide(msg);
+  if(!SESSDATA||!bili_jct){ show(msg); setText(msg,'SESSDATA 和 bili_jct 为必填项'); return; }
+  postJSON('/api/cookie',{SESSDATA:SESSDATA,bili_jct:bili_jct,DedeUserID:DedeUserID,DedeUserID__ckMd5:DedeUserID__ckMd5,refresh_token:refresh_token}, function(j){
     if(j.ok){ showLoginSuccess(j.user||''); }
-    else { msg.style.display=''; msg.textContent='Cookie 登录失败:\n'+j.error; }
-  }catch(e){ msg.style.display=''; msg.textContent='Cookie 登录失败:\n'+(e&&e.message||'网络错误'); }
+    else { show(msg); setText(msg,'Cookie 登录失败:\n'+(j.error||'')); }
+  }, function(e){ show(msg); setText(msg,'Cookie 登录失败:\n'+((e&&e.error)||'网络错误')); });
 }
-const pollTimer=setInterval(poll,1500);poll();
+pollTimer=setInterval(poll,1500);poll();
 </script>
 </body>
 </html>

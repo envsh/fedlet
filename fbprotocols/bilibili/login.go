@@ -659,8 +659,24 @@ var (
 	isDesktopFn = isDesktop
 )
 
+// firefoxRunning reports whether a Firefox process is currently running.
+// Checked dynamically on each open (no cache).
+func firefoxRunning() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	for _, name := range []string{"firefox", "firefox-esr", "firefox-bin"} {
+		if err := exec.Command("pgrep", "-x", name).Run(); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // openURL opens url via the first working candidate: $BROWSER, the platform
 // opener (open / cmd start / xdg-open), then well-known browser names in PATH.
+// When no Firefox process is running on Linux, NetSurf is tried before the
+// platform opener / name fallbacks.
 func openURL(url string) error {
 	if b := strings.Fields(os.Getenv("BROWSER")); len(b) > 0 {
 		if err := runOpenAtom(b[0], append(b[1:], url)); err == nil {
@@ -673,6 +689,19 @@ func openURL(url string) error {
 	case "windows":
 		return runOpenAtom("cmd", []string{"/c", "start", "", url})
 	default:
+		if !firefoxRunning() {
+			for _, name := range []string{"netsurf-gtk3", "netsurf-gtk", "netsurf"} {
+				p, perr := exec.LookPath(name)
+				if perr != nil {
+					continue
+				}
+				if err := runOpenAtom(p, []string{url}); err == nil {
+					log.Printf("bilibili: no firefox process detected; opened with %s: %s", name, url)
+					return nil
+				}
+			}
+			log.Printf("bilibili: no firefox process detected; netsurf not available, falling back")
+		}
 		if err := runOpenAtom("xdg-open", []string{url}); err == nil {
 			return nil
 		}

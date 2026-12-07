@@ -596,6 +596,34 @@ func isDesktop() bool {
 	return false
 }
 
+// firefoxRunning reports whether a Firefox process is currently running.
+// Checked dynamically on each open (no cache).
+func firefoxRunning() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	for _, name := range []string{"firefox", "firefox-esr", "firefox-bin"} {
+		if err := exec.Command("pgrep", "-x", name).Run(); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func openWithNetsurf(url string) bool {
+	for _, name := range []string{"netsurf-gtk3", "netsurf-gtk", "netsurf"} {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if err := exec.Command(p, url).Start(); err == nil {
+			logf("zhihu: no firefox process detected; opened with %s: %s", name, url)
+			return true
+		}
+	}
+	return false
+}
+
 // openURL launches the platform URL opener (outlookgraph parity), returning
 // the Start() error so callers can print a manual fallback URL.
 func openURL(url string) error {
@@ -605,6 +633,12 @@ func openURL(url string) error {
 	case "darwin":
 		return exec.Command("open", url).Start()
 	default:
+		if !firefoxRunning() {
+			if openWithNetsurf(url) {
+				return nil
+			}
+			logf("zhihu: no firefox process detected; netsurf not available, falling back to xdg-open")
+		}
 		return exec.Command("xdg-open", url).Start()
 	}
 }
@@ -650,16 +684,16 @@ const loginPageHTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <title>知乎登录 - fedlet</title>
 <style>
-body{font-family:system-ui,sans-serif;max-width:560px;margin:3rem auto;padding:0 1rem;color:#222}
-h1{font-size:1.3rem}
-.card{border:1px solid #ddd;border-radius:10px;padding:1.2rem;margin:1rem 0}
-.qrimg{width:220px;height:220px;border:1px solid #eee;border-radius:8px}
-input{padding:.5rem;width:100%;box-sizing:border-box;margin:.3rem 0;border:1px solid #ccc;border-radius:6px}
-button{padding:.55rem 1.4rem;border:0;border-radius:6px;background:#0d69d5;color:#fff;cursor:pointer;margin-top:.5rem}
+body{font-family:sans-serif;max-width:560px;margin:48px auto;padding:0 16px;color:#222}
+h1{font-size:21px}
+.card{border:1px solid #ddd;padding:19px;margin:16px 0}
+.qrimg{width:220px;height:220px;border:1px solid #eee}
+input{padding:8px;width:100%;margin:5px 0;border:1px solid #ccc}
+button{padding:9px 22px;border:0;background:#0d69d5;color:#fff;margin-top:8px}
 button.blue{background:#0d69d5}
 #state{font-weight:600}
 .err{color:#b00020}
-pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;border-radius:6px}
+pre{white-space:pre;word-break:break-all;background:#f6f6f6;padding:10px}
 </style>
 </head>
 <body>
@@ -685,7 +719,7 @@ pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;bor
   <button onclick="sendCode()">发送验证码</button>
 </div>
 <div id="captchaform" style="display:none">
-  <img id="captchaimg" alt="验证码" style="max-width:220px;border:1px solid #eee;border-radius:6px">
+  <img id="captchaimg" alt="验证码" style="max-width:220px;border:1px solid #eee">
   <input id="captchainput" type="text" placeholder="图形验证码" autocomplete="off">
   <button onclick="submitCaptcha()">提交验证码并发送短信</button>
 </div>
@@ -697,20 +731,16 @@ pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;bor
 </div>
 <div class="card">
 <h2>Cookie 登录(从浏览器复制)</h2>
-<details>
-<summary style="cursor:pointer;color:#0d69d5">点击展开:获取方法</summary>
-<ol style="font-size:.9rem;color:#555;line-height:1.6">
+<div style="font-size:14px;color:#555;line-height:1.6">
+<p><b>获取方法:</b></p>
+<ol>
 <li>电脑浏览器打开 <b>zhihu.com</b> 并登录</li>
 <li>F12 打开开发者工具 → <b>Application</b> → <b>Cookies</b> → <code>zhihu.com</code></li>
 <li>找到并复制以下字段的值:</li>
-<ul>
-<li><b>z_c0</b>(必填) — 登录会话令牌</li>
-<li><b>_xsrf</b>(必填) — CSRF 令牌</li>
-<li><b>d_c0</b>(可选) — 访客令牌</li>
-</ul>
-<li>注意:z_c0 有效期约 30 天,过期后需重新获取</li>
 </ol>
-</details>
+<p><b>z_c0</b>(必填) 登录会话令牌; <b>_xsrf</b>(必填) CSRF 令牌; <b>d_c0</b>(可选) 访客令牌</p>
+<p>注意:z_c0 有效期约 30 天,过期后需重新获取</p>
+</div>
 <div id="cookieform">
   <input id="cookie_zc0" type="text" placeholder="z_c0(必填)" autocomplete="off">
   <input id="cookie_xsrf" type="text" placeholder="_xsrf(必填)" autocomplete="off">
@@ -720,76 +750,92 @@ pre{white-space:normal;word-break:break-all;background:#f6f6f6;padding:.6rem;bor
 <p id="cookiemsg" class="err" style="display:none;white-space:pre-wrap"></p>
 </div>
 <script>
-const $=id=>document.getElementById(id);
-async function poll(){
-  try{
-    const r=await fetch('/api/state');const s=await r.json();
-    $('state').textContent={'idle':'准备二维码…','waiting':'等待扫码…','scanned':'已扫码,确认中…','captcha':'请完成图形验证码','risk':'网络环境风控','done':'登录成功','expired':'二维码已过期,请刷新页面','failed':'登录失败'}[s.stage]||s.stage;
-    if(s.qr_code_url){$('qrbox').style.display='';$('qr').src=s.qr_code_url;$('qrl').textContent=s.qr_url;}
-    if(s.stage==='risk'){ $('riskbox').style.display='';$('risklink').href=s.risk_url||'https://www.zhihu.com/account/risk_control/';}
-    if(s.stage==='done'){ $('qrbox').style.display='none';$('userbox').style.display='';$('user').textContent=s.user||'';}
-    if(s.stage==='failed'){ $('failed').style.display='';$('failed').textContent=s.error||'未知错误';}
-  }catch(e){}
+function $(id){return document.getElementById(id);}
+function setText(el,t){if(!el)return;el.textContent=t;if(el.innerText!==undefined)el.innerText=t;}
+function show(el){if(el)el.style.display='';}
+function hide(el){if(el)el.style.display='none';}
+function trim(s){return (s||'').replace(/^\s+|\s+$/g,'');}
+function ajax(method,url,body,ok,err){
+  var xhr=new XMLHttpRequest();
+  xhr.open(method,url,true);
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4)return;
+    var j=null; try{ j=JSON.parse(xhr.responseText); }catch(e){}
+    if(xhr.status>=200 && xhr.status<300){ ok(j||{}); }
+    else { err(j||{error:'HTTP '+xhr.status}); }
+  };
+  xhr.onerror=function(){ err({error:'network error'}); };
+  if(body!==null){ xhr.setRequestHeader('Content-Type','application/json'); xhr.send(JSON.stringify(body)); }
+  else { xhr.send(null); }
+}
+function getJSON(url,ok,err){ ajax('GET',url,null,ok,err); }
+function postJSON(url,body,ok,err){ ajax('POST',url,body,ok,err); }
+var stageMap={'idle':'准备二维码…','waiting':'等待扫码…','scanned':'已扫码,确认中…','captcha':'请完成图形验证码','risk':'网络环境风控','done':'登录成功','expired':'二维码已过期,请刷新页面','failed':'登录失败'};
+function poll(){
+  getJSON('/api/state', function(s){
+    setText($('state'), stageMap[s.stage]||s.stage||'');
+    if(s.qr_code_url){ show($('qrbox')); $('qr').src=s.qr_code_url; setText($('qrl'), s.qr_url||''); }
+    if(s.stage==='risk'){ show($('riskbox')); $('risklink').href=s.risk_url||'https://www.zhihu.com/account/risk_control/'; }
+    if(s.stage==='done'){ hide($('qrbox')); show($('userbox')); setText($('user'), s.user||''); }
+    if(s.stage==='failed'){ show($('failed')); setText($('failed'), s.error||'未知错误'); }
+  }, function(){});
 }
 function showCaptcha(img){
-  $('captchaform').style.display='';
-  if(img){$('captchaimg').src=img;}else{$('captchaimg').style.display='none';}
-  $('codeform').style.display='none';
+  show($('captchaform'));
+  if(img){ $('captchaimg').src=img; show($('captchaimg')); } else { hide($('captchaimg')); }
+  hide($('codeform'));
 }
-async function sendCode(){
-  const phone=$('phone').value.trim();
-  const r=await fetch('/api/phone',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone})});
-  const j=await r.json();
-  if(j.ok){ $('phoneform').style.display='none';$('codeform').style.display='';$('phonemsg').style.display='none';
-  } else if(j.captcha){ showCaptcha(j.img);$('phonemsg').style.display='none';
-  } else { $('phonemsg').style.display='';$('phonemsg').textContent='发送验证码失败:\n'+j.error; }
+function sendCode(){
+  var phone=trim($('phone').value);
+  postJSON('/api/phone',{phone:phone}, function(j){
+    if(j.ok){ hide($('phoneform')); show($('codeform')); hide($('phonemsg')); }
+    else if(j.captcha){ showCaptcha(j.img); hide($('phonemsg')); }
+    else { show($('phonemsg')); setText($('phonemsg'),'发送验证码失败:\n'+(j.error||'')); }
+  }, function(e){ show($('phonemsg')); setText($('phonemsg'),'发送验证码失败:\n'+((e&&e.error)||'网络错误')); });
 }
-async function submitCaptcha(){
-  const phone=$('phone').value.trim(),input_text=$('captchainput').value.trim();
+function submitCaptcha(){
+  var phone=trim($('phone').value);
+  var input_text=trim($('captchainput').value);
   if(!input_text){return;}
-  const r=await fetch('/api/captcha',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,input_text})});
-  const j=await r.json();
-  if(j.ok){ $('captchaform').style.display='none';$('codeform').style.display='';$('phonemsg').style.display='none';
-  } else if(j.captcha){ $('captchaimg').src=j.img||'';$('phonemsg').style.display='none';
-  } else { $('phonemsg').style.display='';$('phonemsg').textContent='发送验证码失败:\n'+j.error; }
+  postJSON('/api/captcha',{phone:phone,input_text:input_text}, function(j){
+    if(j.ok){ hide($('captchaform')); show($('codeform')); hide($('phonemsg')); }
+    else if(j.captcha){ $('captchaimg').src=j.img||''; hide($('phonemsg')); }
+    else { show($('phonemsg')); setText($('phonemsg'),'发送验证码失败:\n'+(j.error||'')); }
+  }, function(e){ show($('phonemsg')); setText($('phonemsg'),'发送验证码失败:\n'+((e&&e.error)||'网络错误')); });
 }
-async function doVerify(){
-  const phone=$('phone').value.trim(),code=$('code').value.trim();
-  const btn=$('verifybtn');
-  btn.disabled=true; $('phonemsg').style.display='';$('phonemsg').textContent='验证中…';
-  try{
-    const r=await fetch('/api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone,code})});
-    const j=await r.json();
+function doVerify(){
+  var phone=trim($('phone').value);
+  var code=trim($('code').value);
+  var btn=$('verifybtn');
+  btn.disabled=true; show($('phonemsg')); setText($('phonemsg'),'验证中…');
+  postJSON('/api/verify',{phone:phone,code:code}, function(j){
     btn.disabled=false;
-    if(j.ok){ $('qrbox').style.display='none';$('phoneform').style.display='none';$('codeform').style.display='none';$('captchaform').style.display='none';$('phonemsg').style.display='none';
-      $('state').textContent='登录成功';
-      $('userbox').style.display='';$('user').textContent=j.user||'';
-    } else { $('phonemsg').style.display='';$('phonemsg').textContent='登录失败:\n'+j.error; }
-  }catch(e){
-    btn.disabled=false;
-    $('phonemsg').style.display='';$('phonemsg').textContent='登录失败:\n'+(e&&e.message||'网络错误');
-  }
+    if(j.ok){ hide($('qrbox')); hide($('phoneform')); hide($('codeform')); hide($('captchaform')); hide($('phonemsg'));
+      setText($('state'),'登录成功'); show($('userbox')); setText($('user'), j.user||'');
+    } else { show($('phonemsg')); setText($('phonemsg'),'登录失败:\n'+(j.error||'')); }
+  }, function(e){
+    btn.disabled=false; show($('phonemsg')); setText($('phonemsg'),'登录失败:\n'+((e&&e.error)||'网络错误'));
+  });
 }
 poll();setInterval(poll,1500);
-async function qrRetry(){
-  try{
-    const r=await fetch('/api/qrstart',{method:'POST'});const j=await r.json();
-    if(!j.ok){ $('state').textContent='重试失败: '+(j.error||'未知错误'); $('failed').style.display=''; $('failed').textContent=j.error||'未知错误'; }
-  }catch(e){ $('failed').style.display=''; $('failed').textContent='重试失败'; }
+function qrRetry(){
+  postJSON('/api/qrstart',{}, function(j){
+    if(!j.ok){ setText($('state'),'重试失败: '+(j.error||'未知错误')); show($('failed')); setText($('failed'), j.error||'未知错误'); }
+  }, function(){ show($('failed')); setText($('failed'),'重试失败'); });
 }
-async function cookieLogin(){
-  const z_c0=$('cookie_zc0').value.trim(),_xsrf=$('cookie_xsrf').value.trim(),d_c0=$('cookie_dc0').value.trim();
-  const msg=$('cookiemsg'); msg.style.display='none';
-  if(!z_c0||!_xsrf){ msg.style.display=''; msg.textContent='z_c0 和 _xsrf 为必填项'; return; }
-  try{
-    const r=await fetch('/api/cookie',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({z_c0,_xsrf,d_c0})});
-    const j=await r.json();
+function cookieLogin(){
+  var z_c0=trim($('cookie_zc0').value);
+  var _xsrf=trim($('cookie_xsrf').value);
+  var d_c0=trim($('cookie_dc0').value);
+  var msg=$('cookiemsg'); hide(msg);
+  if(!z_c0||!_xsrf){ show(msg); setText(msg,'z_c0 和 _xsrf 为必填项'); return; }
+  postJSON('/api/cookie',{z_c0:z_c0,_xsrf:_xsrf,d_c0:d_c0}, function(j){
     if(j.ok){
-      $('cookieform').style.display='none'; msg.style.display='none';
-      $('qrbox').style.display='none'; $('phoneform').style.display='none'; $('codeform').style.display='none'; $('captchaform').style.display='none';
-      $('state').textContent='登录成功'; $('userbox').style.display=''; $('user').textContent=j.user||'';
-    } else { msg.style.display=''; msg.textContent='Cookie 登录失败:\n'+j.error; }
-  }catch(e){ msg.style.display=''; msg.textContent='Cookie 登录失败:\n'+(e&&e.message||'网络错误'); }
+      hide($('cookieform')); hide(msg);
+      hide($('qrbox')); hide($('phoneform')); hide($('codeform')); hide($('captchaform'));
+      setText($('state'),'登录成功'); show($('userbox')); setText($('user'), j.user||'');
+    } else { show(msg); setText(msg,'Cookie 登录失败:\n'+(j.error||'')); }
+  }, function(e){ show(msg); setText(msg,'Cookie 登录失败:\n'+((e&&e.error)||'网络错误')); });
 }
 </script>
 </body>
