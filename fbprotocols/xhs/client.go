@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 )
 
 // xhsDebug turns on per-request request/response dumps (XHS_DEBUG=1) used to
@@ -376,10 +378,17 @@ type clientOptions struct {
 	auth    *authState
 }
 
+// httpDoer is the subset of http.Client used by the signed transport: tests
+// stub it, and TLS_CLIENT swaps in an impersonating implementation.
+type httpDoer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
 type xhsClient struct {
-	http    *http.Client
-	opts    clientOptions
-	cookies *cookieStore
+	http          httpDoer
+	opts          clientOptions
+	cookies       *cookieStore
+	impersonating bool
 }
 
 func newXHSClient(opts clientOptions) *xhsClient {
@@ -393,6 +402,15 @@ func newXHSClient(opts clientOptions) *xhsClient {
 		http:    &http.Client{Timeout: opts.timeout},
 		opts:    opts,
 		cookies: newCookieStore(),
+	}
+	if d, err := tlsclient.FromEnv(tlsclient.Config{
+		Timeout:     opts.timeout,
+		HeaderOrder: xhsHeaderOrder,
+	}); err != nil {
+		logPrefix("tls client unavailable, keeping default transport: %v", err)
+	} else if d != nil {
+		c.http = d
+		c.impersonating = true
 	}
 	a1 := generateA1()
 	c.cookies.set("a1", a1)
@@ -490,6 +508,7 @@ func (c *xhsClient) doSigned(o signHeadersOptions) (*http.Response, []byte, *sig
 	req.Header.Set("Origin", xhsBaseURL)
 	req.Header.Set("Referer", xhsBaseURL+"/")
 	req.Header.Set("User-Agent", xhsUA)
+	setBrowserHeaders(req, c.impersonating)
 	for _, kv := range h.render() {
 		k, v, _ := strings.Cut(kv, ": ")
 		req.Header.Set(k, v)
@@ -723,3 +742,34 @@ func looksHTML(b []byte) bool {
 // xhsUA mirrors the PC web client runtime.
 const xhsUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
 	"(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+// xhsHeaderOrder is the regular-header wire order handed to the impersonating
+// client (lowercase names, Chrome XHR-like grouping). It is tuned against
+// tls.peet.ws; the header set must match xhsUA.
+var xhsHeaderOrder = []string{
+	"accept", "accept-language", "priority",
+	"sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform",
+	"sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
+	"user-agent", "content-type", "origin", "referer",
+	"x-s", "x-s-common", "x-t", "x-b3-traceid", "x-xray-traceid",
+	"x-mns", "xy-direction", "cookie",
+}
+
+// setBrowserHeaders adds the Chrome baseline matching xhsUA. Values must stay
+// consistent with the impersonated TLS profile (TLS_CLIENT_PROFILE).
+// Accept-Encoding is only set when the impersonating client decodes it; the
+// standard transport manages compression itself.
+func setBrowserHeaders(req *http.Request, impersonating bool) {
+	h := req.Header
+	h.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+	h.Set("sec-ch-ua", `"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"`)
+	h.Set("sec-ch-ua-mobile", "?0")
+	h.Set("sec-ch-ua-platform", `"Windows"`)
+	h.Set("sec-fetch-dest", "empty")
+	h.Set("sec-fetch-mode", "cors")
+	h.Set("sec-fetch-site", "same-origin")
+	h.Set("priority", "u=1, i")
+	if impersonating {
+		h.Set("Accept-Encoding", "gzip, deflate, br")
+	}
+}

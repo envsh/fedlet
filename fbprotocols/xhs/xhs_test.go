@@ -1250,6 +1250,38 @@ func TestPhoneLoginWireMatchesReference(t *testing.T) {
 	}
 }
 
+// TestSetBrowserHeaders pins the Chrome baseline and its transport split:
+// the impersonating client declares accept-encoding itself (fhttp does not
+// decode), while the standard transport keeps managing compression.
+func TestSetBrowserHeaders(t *testing.T) {
+	req, _ := http.NewRequest("GET", "https://example.com/", nil)
+	setBrowserHeaders(req, true)
+	if got := req.Header.Get("sec-ch-ua"); !strings.Contains(got, `v="131"`) {
+		t.Fatalf("sec-ch-ua = %q", got)
+	}
+	if req.Header.Get("Accept-Encoding") == "" {
+		t.Fatal("impersonating client needs an explicit accept-encoding")
+	}
+	req2, _ := http.NewRequest("GET", "https://example.com/", nil)
+	setBrowserHeaders(req2, false)
+	if got := req2.Header.Get("Accept-Encoding"); got != "" {
+		t.Fatalf("plain transport must let net/http manage encoding, got %q", got)
+	}
+}
+
+// TestBrowserHeadersMatchUA keeps the sec-ch-ua baseline in sync with xhsUA:
+// a UA/Client-Hints mismatch is a stronger fingerprint than either alone.
+func TestBrowserHeadersMatchUA(t *testing.T) {
+	if !strings.Contains(xhsUA, "Chrome/131") {
+		t.Fatalf("xhsUA changed; update the sec-ch-ua baseline: %q", xhsUA)
+	}
+	req, _ := http.NewRequest("GET", "https://example.com/", nil)
+	setBrowserHeaders(req, false)
+	if got := req.Header.Get("sec-ch-ua"); !strings.Contains(got, `"Google Chrome";v="131"`) {
+		t.Fatalf("sec-ch-ua = %q does not match xhsUA", got)
+	}
+}
+
 func TestHttp403BodyConfirmed(t *testing.T) {
 	if !isHttpAuthErr(errors.New(`xhs: http 403 {"code":-100,"msg":"未登录"}`), http.StatusForbidden) {
 		t.Errorf("403 with -100 body must be an auth error")
