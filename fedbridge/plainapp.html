@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlainApp - Fedlet</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
+h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
+h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:10px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
+.tabs{display:block;margin-bottom:20px}
+.tab{display:inline-block;margin-right:4px;margin-bottom:4px;padding:8px 16px;background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;cursor:pointer;font-size:13px}
+.tab:hover{background:#30363d}
+.tab.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
+input,textarea{padding:6px 8px;margin:4px 6px 4px 0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px}
+textarea{font-family:'SF Mono','Consolas','Liberation Mono',monospace;width:100%}
+button{padding:6px 14px;margin:4px 6px 4px 0;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer;font-size:13px}
+button:hover{background:#388bfd}
+button.gray{background:#21262d;border:1px solid #30363d;color:#c9d1d9}
+button.red{background:#da3633}
+pre{white-space:pre-wrap;word-wrap:break-word;word-break:break-all;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;margin-top:8px;max-height:320px;overflow:auto;font-size:12px}
+table.list{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
+table.list th{text-align:left;padding:4px 10px 4px 0;color:#8b949e;font-weight:400;border-bottom:1px solid #21262d}
+table.list td{padding:4px 10px 4px 0;border-bottom:1px solid #21262d;font-family:'SF Mono','Consolas','Liberation Mono',monospace;word-wrap:break-word;word-break:break-all}
+table.kv{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}
+table.kv th{text-align:left;padding:2px 10px 2px 0;color:#8b949e;font-weight:400;white-space:nowrap;vertical-align:top}
+table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',monospace;word-wrap:break-word;word-break:break-all}
+a{color:#58a6ff;text-decoration:none}
+a:hover{text-decoration:underline}
+.hint{color:#8b949e;font-size:12px}
+.row{margin:4px 0}
+#pomo-time{font-size:42px;font-family:'SF Mono','Consolas',monospace;margin:10px 0}
+</style>
+</head>
+<body>
+<h1>PlainApp</h1>
+<div id="fedlet-nav"></div>
+<script src="/fedlet/nav.js" defer></script>
+
+<div class="tabs">
+  <div class="tab active" data-tab="files" onclick="showTab('files')">文件</div>
+  <div class="tab" data-tab="media" onclick="showTab('media')">媒体</div>
+  <div class="tab" data-tab="notes" onclick="showTab('notes')">笔记</div>
+  <div class="tab" data-tab="bookmarks" onclick="showTab('bookmarks')">书签</div>
+  <div class="tab" data-tab="pomodoro" onclick="showTab('pomodoro')">番茄钟</div>
+  <div class="tab" data-tab="device" onclick="showTab('device')">设备</div>
+</div>
+
+<div id="pane-files">
+  <div class="card">
+    <h2>文件 <span class="hint" id="files-path">/</span></h2>
+    <div class="row">
+      <button onclick="filesCd('..')">上级</button>
+      <button class="gray" onclick="loadFiles()">刷新</button>
+      <input id="files-newdir" type="text" size="16" placeholder="新目录名">
+      <button onclick="filesMkdir()">新建目录</button>
+      <input id="files-upload" type="file">
+      <button onclick="filesUpload()">上传</button>
+    </div>
+    <div id="files-list" class="hint">未加载</div>
+  </div>
+</div>
+
+<div id="pane-media" style="display:none">
+  <div class="card">
+    <h2>媒体 <span class="hint" id="media-path">/</span></h2>
+    <div class="row"><button onclick="mediaCd('..')">上级</button><button class="gray" onclick="loadMedia()">刷新</button></div>
+    <div id="media-list" class="hint">未加载</div>
+    <div id="media-player"></div>
+  </div>
+</div>
+
+<div id="pane-notes" style="display:none">
+  <div class="card">
+    <h2>笔记</h2>
+    <div class="row">
+      <input id="note-name" type="text" size="24" placeholder="note.md">
+      <button onclick="noteOpen()">打开</button>
+      <button onclick="noteSave()">保存</button>
+      <button class="red" onclick="noteDelete()">删除</button>
+      <button class="gray" onclick="noteNew()">新建</button>
+    </div>
+    <div id="notes-list" class="hint"></div>
+    <textarea id="note-content" rows="14"></textarea>
+    <pre id="note-msg" style="display:none"></pre>
+  </div>
+</div>
+
+<div id="pane-bookmarks" style="display:none">
+  <div class="card">
+    <h2>书签</h2>
+    <div class="row"><input id="bm-title" type="text" size="20" placeholder="标题"><input id="bm-url" type="text" size="34" placeholder="https://..."><button onclick="bookmarkAdd()">添加</button></div>
+    <div id="bookmarks-list" class="hint">未加载</div>
+    <pre id="bm-msg" style="display:none"></pre>
+  </div>
+</div>
+
+<div id="pane-pomodoro" style="display:none">
+  <div class="card">
+    <h2>番茄钟</h2>
+    <div id="pomo-time">25:00</div>
+    <button onclick="pomoStart()">开始</button>
+    <button class="gray" onclick="pomoPause()">暂停</button>
+    <button class="gray" onclick="pomoReset()">重置</button>
+  </div>
+</div>
+
+<div id="pane-device" style="display:none">
+  <div class="card"><h2>设备</h2><button onclick="loadDevice()">刷新</button><div id="device-list" class="hint">未加载</div></div>
+</div>
+
+<script>
+function $(id){return document.getElementById(id);}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function joinPath(dir,name){ return dir?dir+'/'+name:name; }
+function parentPath(p){ var i=p.lastIndexOf('/'); return i<0?'':p.substring(0,i); }
+function showTab(name){
+  var tabs=document.querySelectorAll('.tab');
+  for(var i=0;i<tabs.length;i++){var t=tabs[i];t.className=t.getAttribute('data-tab')===name?'tab active':'tab';}
+  var panes=['files','media','notes','bookmarks','pomodoro','device'];
+  for(var j=0;j<panes.length;j++){$('pane-'+panes[j]).style.display=panes[j]===name?'':'none';}
+  if(name==='files') loadFiles();
+  else if(name==='media') loadMedia();
+  else if(name==='notes') loadNotes();
+  else if(name==='bookmarks') loadBookmarks();
+  else if(name==='device') loadDevice();
+}
+function post(action,body,ok,err){
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/plainapp/'+action,true);
+  xhr.setRequestHeader('Content-Type','application/json');
+  xhr.setRequestHeader('X-Plainapp','1');
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){}
+    if(xhr.status>=200 && xhr.status<300){ if(ok) ok(d||{}); }
+    else if(err){ err(d||{error:'HTTP '+xhr.status}); }
+    else { alert((d&&d.error)||('HTTP '+xhr.status)); }
+  };
+  xhr.onerror=function(){ if(err) err({error:'network error'}); };
+  xhr.send(JSON.stringify(body||{}));
+}
+
+// ---- files ----
+var filesPath='';
+function loadFiles(){
+  post('files/list',{path:filesPath},function(d){
+    if(!d.success){ $('files-list').innerHTML=esc(d.error||'failed'); return; }
+    $('files-path').textContent='/'+d.path;
+    var rows=['<table class="list"><tr><th>名称</th><th>大小</th><th>操作</th></tr>'];
+    if(filesPath){ rows.push('<tr><td><a href="#" onclick="filesCd(\'..\');return false">..</a></td><td></td><td></td></tr>'); }
+    for(var i=0;i<d.entries.length;i++){
+      var e=d.entries[i];
+      var name=esc(e.name);
+      var link;
+      if(e.dir){ link='<a href="#" data-name="'+name+'" onclick="filesOpen(this.getAttribute(\'data-name\'));return false">'+name+'/</a>'; }
+      else { link='<a href="/plainapp/dl?path='+encodeURIComponent(joinPath(d.path,e.name))+'" target="_blank">'+name+'</a>'; }
+      rows.push('<tr><td>'+link+'</td><td>'+(e.dir?'':esc(String(e.size)))+'</td><td>'+
+        '<button class="gray" data-name="'+name+'" onclick="filesRename(this.getAttribute(\'data-name\'))">改名</button>'+
+        '<button class="red" data-name="'+name+'" onclick="filesDelete(this.getAttribute(\'data-name\'))">删除</button></td></tr>');
+    }
+    rows.push('</table>');
+    $('files-list').innerHTML=rows.join('');
+  },function(e){ $('files-list').innerHTML=esc(e.error||'request failed'); });
+}
+function filesOpen(name){ filesPath=joinPath(filesPath,name); loadFiles(); }
+function filesCd(dir){ filesPath = dir==='..' ? parentPath(filesPath) : dir; loadFiles(); }
+function filesMkdir(){
+  var name=$('files-newdir').value; if(!name) return;
+  post('files/mkdir',{path:joinPath(filesPath,name)},function(){ $('files-newdir').value=''; loadFiles(); });
+}
+function filesRename(name){
+  var newName=prompt('新名称',name); if(!newName||newName===name) return;
+  post('files/rename',{path:joinPath(filesPath,name),name:newName},function(){ loadFiles(); });
+}
+function filesDelete(name){
+  if(!confirm('删除 '+name+' ?')) return;
+  post('files/delete',{path:joinPath(filesPath,name)},function(){ loadFiles(); });
+}
+function filesUpload(){
+  var input=$('files-upload');
+  if(!input.files||!input.files.length) return;
+  if(!window.FormData){ $('files-list').innerHTML='当前浏览器不支持上传(无 FormData)'; return; }
+  var fd=new FormData();
+  fd.append('path',filesPath);
+  fd.append('file',input.files[0]);
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/plainapp/files/upload',true);
+  xhr.setRequestHeader('X-Plainapp','1');
+  xhr.onreadystatechange=function(){ if(xhr.readyState===4) loadFiles(); };
+  xhr.send(fd);
+}
+
+// ---- media ----
+var mediaPath='';
+var MEDIA_EXT={jpg:1,jpeg:1,png:1,gif:1,webp:1,mp3:1,m4a:1,ogg:1,wav:1,flac:1,mp4:1,webm:1,mkv:1};
+function mediaExt(name){ var i=name.lastIndexOf('.'); return i<0?'':name.substring(i+1).toLowerCase(); }
+function isMedia(name){ return !!MEDIA_EXT[mediaExt(name)]; }
+function loadMedia(){
+  post('files/list',{path:mediaPath},function(d){
+    if(!d.success){ $('media-list').innerHTML=esc(d.error||'failed'); return; }
+    $('media-path').textContent='/'+d.path;
+    var rows=['<table class="list"><tr><th>名称</th><th>大小</th><th></th></tr>'];
+    if(mediaPath){ rows.push('<tr><td><a href="#" onclick="mediaCd(\'..\');return false">..</a></td><td></td><td></td></tr>'); }
+    for(var i=0;i<d.entries.length;i++){
+      var e=d.entries[i];
+      var name=esc(e.name);
+      if(e.dir){ rows.push('<tr><td><a href="#" data-name="'+name+'" onclick="mediaOpen(this.getAttribute(\'data-name\'));return false">'+name+'/</a></td><td></td><td></td></tr>'); }
+      else if(isMedia(e.name)){
+        rows.push('<tr><td>'+name+'</td><td>'+esc(String(e.size))+'</td><td><button class="gray" data-name="'+name+'" onclick="mediaPlay(this.getAttribute(\'data-name\'))">播放</button></td></tr>');
+      }
+    }
+    rows.push('</table>');
+    $('media-list').innerHTML=rows.join('');
+  },function(e){ $('media-list').innerHTML=esc(e.error||'request failed'); });
+}
+function mediaOpen(name){ mediaPath=joinPath(mediaPath,name); loadMedia(); }
+function mediaCd(dir){ mediaPath = dir==='..' ? parentPath(mediaPath) : dir; loadMedia(); }
+function mediaPlay(name){
+  var p=joinPath(mediaPath,name);
+  var url='/plainapp/media?path='+encodeURIComponent(p);
+  var ext=mediaExt(name);
+  var html;
+  if(ext==='jpg'||ext==='jpeg'||ext==='png'||ext==='gif'||ext==='webp'){ html='<img src="'+url+'" style="max-width:100%">'; }
+  else if(ext==='mp4'||ext==='webm'||ext==='mkv'){ html='<video controls autoplay src="'+url+'" style="max-width:100%"></video>'; }
+  else { html='<audio controls autoplay src="'+url+'"></audio>'; }
+  $('media-player').innerHTML='<div class="row hint">'+esc(p)+'</div>'+html;
+}
+
+// ---- notes ----
+function loadNotes(){
+  post('notes/list',{},function(d){
+    var list=d.notes||[];
+    var html=[];
+    for(var i=0;i<list.length;i++){
+      var n=esc(list[i].name);
+      html.push('<a href="#" data-name="'+n+'" onclick="openNote(this.getAttribute(\'data-name\'));return false">'+n+'</a> ');
+    }
+    $('notes-list').innerHTML=html.join('')||'no notes';
+  });
+}
+function openNote(name){
+  post('notes/get',{name:name},function(d){ $('note-name').value=d.name||name; $('note-content').value=d.content||''; });
+}
+function noteOpen(){ var n=$('note-name').value; if(n) openNote(n); }
+function noteSave(){
+  post('notes/save',{name:$('note-name').value,content:$('note-content').value},function(){
+    $('note-msg').style.display=''; $('note-msg').innerHTML='已保存'; loadNotes();
+  });
+}
+function noteDelete(){
+  var n=$('note-name').value; if(!n||!confirm('删除 '+n+' ?')) return;
+  post('notes/delete',{name:n},function(){ $('note-name').value=''; $('note-content').value=''; loadNotes(); });
+}
+function noteNew(){ $('note-name').value=''; $('note-content').value=''; }
+
+// ---- bookmarks ----
+function loadBookmarks(){
+  post('bookmarks/list',{},function(d){
+    var list=d.bookmarks||[];
+    var rows=['<table class="list"><tr><th>标题</th><th>URL</th><th></th></tr>'];
+    for(var i=0;i<list.length;i++){
+      var b=list[i];
+      rows.push('<tr><td>'+esc(b.title)+'</td><td><a href="'+esc(b.url)+'" target="_blank">'+esc(b.url)+'</a></td>'+
+        '<td><button class="red" data-id="'+esc(b.id)+'" onclick="bookmarkDelete(this.getAttribute(\'data-id\'))">删除</button></td></tr>');
+    }
+    rows.push('</table>');
+    $('bookmarks-list').innerHTML=rows.join('');
+  });
+}
+function bookmarkAdd(){
+  post('bookmarks/add',{title:$('bm-title').value,url:$('bm-url').value},function(){
+    $('bm-title').value=''; $('bm-url').value=''; loadBookmarks();
+  });
+}
+function bookmarkDelete(id){ post('bookmarks/delete',{id:id},function(){ loadBookmarks(); }); }
+
+// ---- pomodoro ----
+var pomoLeft=1500, pomoTimer=null;
+try{ var savedPomo=localStorage.getItem('pomoLeft'); if(savedPomo) pomoLeft=parseInt(savedPomo,10)||1500; }catch(e){}
+function pomoRender(){
+  var m=Math.floor(pomoLeft/60), s=pomoLeft%60;
+  $('pomo-time').innerHTML=(m<10?'0':'')+m+':'+(s<10?'0':'')+s;
+  try{ localStorage.setItem('pomoLeft',String(pomoLeft)); }catch(e){}
+}
+function pomoTick(){ if(pomoLeft<=0){ pomoPause(); return; } pomoLeft--; pomoRender(); }
+function pomoStart(){ if(pomoTimer) return; pomoTimer=setInterval(pomoTick,1000); }
+function pomoPause(){ if(pomoTimer){ clearInterval(pomoTimer); pomoTimer=null; } }
+function pomoReset(){ pomoPause(); pomoLeft=1500; pomoRender(); }
+pomoRender();
+
+// ---- device ----
+function renderAny(v){
+  if(v===null||v===undefined) return '-';
+  if(typeof v!=='object') return esc(String(v));
+  if(Object.prototype.toString.call(v)==='[object Array]'){
+    if(!v.length) return '(empty)';
+    var out='';
+    for(var i=0;i<v.length;i++){ out+='<div>'+renderAny(v[i])+'</div>'; }
+    return out;
+  }
+  var rows=[];
+  for(var k in v){ rows.push('<tr><th>'+esc(k)+'</th><td>'+renderAny(v[k])+'</td></tr>'); }
+  return '<table class="kv">'+rows.join('')+'</table>';
+}
+function loadDevice(){
+  var xhr=new XMLHttpRequest();
+  xhr.open('GET','/api/sysinfo',true);
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){}
+    $('device-list').innerHTML=d?renderAny(d):'failed';
+  };
+  xhr.send(null);
+}
+
+loadFiles();
+</script>
+</body>
+</html>

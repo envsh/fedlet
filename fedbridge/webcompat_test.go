@@ -15,6 +15,7 @@ func TestFedletPagePrestoCompatible(t *testing.T) {
 		"stfiledir.html":  stfiledirHTML,
 		"sysinfo.html":    sysinfoHTML,
 		"aryterlink.html": aryterlinkHTML,
+		"plainapp.html":   plainappHTML,
 		"nav.js":          navJS,
 	}
 	cases := []struct {

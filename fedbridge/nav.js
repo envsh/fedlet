@@ -5,6 +5,7 @@
     { path: '/fedlet/config', label: 'Config' },
     { path: '/fedlet/sysinfo', label: 'Sysinfo' },
     { path: '/fedlet/aryterlink', label: 'AryterLink' },
+    { path: '/fedlet/plainapp', label: 'PlainApp' },
   ];
   var css =
     '#fedlet-nav{display:block;margin:0 0 20px}' +
