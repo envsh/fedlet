@@ -31,8 +31,10 @@ button{font-size:12px;background:#21262d;color:#c9d1d9;border:1px solid #30363d;
   <table class="kv" id="unameTable"></table>
 </div>
 <div class="card">
-  <h2>WiFi</h2>
-  <div id="wifiInfo">loading...</div>
+  <h2>WiFi <button onclick="loadWifiScan()">Scan</button></h2>
+  <table class="kv" id="wifiTable"></table>
+  <div style="margin-top:12px;color:#8b949e;font-size:12px">Available networks <span id="wifiScanSource"></span></div>
+  <table class="kv" id="wifiScanTable"></table>
 </div>
 <div class="card">
   <h2>IP Addresses</h2>
@@ -62,8 +64,7 @@ function renderSysinfo(d){
     rows.push('<tr><th>'+k+'</th><td>'+esc(u[k]||'')+'</td></tr>');
   }
   document.getElementById('unameTable').innerHTML=rows.join('');
-  var w=d.wifi || {};
-  document.getElementById('wifiInfo').innerHTML='SSID: <b>'+esc(w.ssid||'(unknown)')+'</b> <span class="hint">source: '+esc(w.source||'none')+'</span>';
+  renderWifi(d.wifi || {});
   var ips=d.ips || [];
   var html=[];
   for(var j=0;j<ips.length;j++){
@@ -74,8 +75,49 @@ function renderSysinfo(d){
   }
   document.getElementById('ipList').innerHTML=html.join('')||'<div class="hint">no addresses</div>';
 }
+function kvRow(k,v){ return '<tr><th>'+k+'</th><td>'+v+'</td></tr>'; }
+function renderWifi(w){
+  var rows=[];
+  rows.push(kvRow('ssid', esc(w.ssid||'(unknown)')));
+  if(w.iface) rows.push(kvRow('iface', esc(w.iface)));
+  if(w.bssid) rows.push(kvRow('bssid', esc(w.bssid)));
+  if(w.ip) rows.push(kvRow('ip', esc(w.ip)));
+  if(w.signal_dbm) rows.push(kvRow('signal', esc(String(w.signal_dbm))+' dBm ('+esc(String(w.signal_pct||0))+'%)'));
+  if(w.channel) rows.push(kvRow('channel', esc(String(w.channel))+(w.freq_mhz?' ('+esc(String(w.freq_mhz))+' MHz)':'')));
+  if(w.tx_rate||w.rx_rate) rows.push(kvRow('rate', 'tx '+esc(w.tx_rate||'-')+' / rx '+esc(w.rx_rate||'-')));
+  if(w.security) rows.push(kvRow('security', esc(w.security)));
+  rows.push(kvRow('source', esc(w.source||'none')));
+  document.getElementById('wifiTable').innerHTML=rows.join('');
+}
+function loadWifiScan(){
+  var xhr=new XMLHttpRequest();
+  xhr.open('GET','/api/wifi/scan',true);
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    var table=document.getElementById('wifiScanTable');
+    if(xhr.status<200 || xhr.status>=300){ table.innerHTML='<tr><td class="err">scan list unavailable</td></tr>'; return; }
+    var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){ table.innerHTML='<tr><td class="err">bad json</td></tr>'; return; }
+    renderWifiScan(d);
+  };
+  xhr.onerror=function(){ document.getElementById('wifiScanTable').innerHTML='<tr><td class="err">network error</td></tr>'; };
+  xhr.send(null);
+}
+function renderWifiScan(d){
+  document.getElementById('wifiScanSource').innerHTML=d.source?('('+esc(d.source)+')'):'';
+  var list=d.networks||[];
+  var rows=['<tr><th>ssid</th><th>signal</th><th>ch</th><th>security</th></tr>'];
+  for(var i=0;i<list.length;i++){
+    var a=list[i];
+    var name=(a.current?'* ':'')+esc(a.ssid||'(hidden)');
+    rows.push('<tr><td'+(a.current?' style="color:#58a6ff;font-weight:600"':'')+'>'+name+'</td><td>'+esc(String(a.signal))+'%</td><td>'+esc(a.channel?String(a.channel):'-')+'</td><td>'+esc(a.security||'-')+'</td></tr>');
+  }
+  if(list.length<=0) rows.push('<tr><td colspan="4" class="hint">no cached networks</td></tr>');
+  document.getElementById('wifiScanTable').innerHTML=rows.join('');
+}
+
 loadSysinfo();
 setInterval(loadSysinfo, 10000);
+loadWifiScan();
 </script>
 </body>
 </html>
