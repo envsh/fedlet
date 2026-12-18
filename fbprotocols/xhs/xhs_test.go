@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	authDiagPathFn = func() string { return dir + "/xhs-auth-diag.json" }
+	authFilePathFn = func() string { return dir + "/xhs-auth.json" }
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -881,6 +882,108 @@ func TestAuthDiagRingTrimAndNoSecrets(t *testing.T) {
 	}
 	if f.Events[0].Source != "ev5" {
 		t.Errorf("oldest event = %q, want ev5 (ring must drop the oldest)", f.Events[0].Source)
+	}
+}
+
+// TestWatchedCookieRotationPersists pins the renewal persistence: a rotated
+// session/WAF cookie writes the jar, a high-churn cookie (acw_tc) does not.
+func TestWatchedCookieRotationPersists(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := authFilePathFn
+	authFilePathFn = func() string { return dir + "/xhs-auth.json" }
+	t.Cleanup(func() { authFilePathFn = oldPath })
+
+	setCookie := ""
+	c := newXHSClient(clientOptions{})
+	c.http = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		if setCookie != "" {
+			h.Set("Set-Cookie", setCookie)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader(`{"code":0,"data":{}}`)),
+			Request:    r,
+		}, nil
+	})}
+	c.cookies.set("a1", generateA1())
+	c.cookies.set("web_session", "old")
+
+	setCookie = "acw_tc=xyz; Path=/"
+	if _, _, err := c.getJSON("/api/sns/web/v2/user/me", nil); err != nil {
+		t.Fatalf("acw_tc request: %v", err)
+	}
+	if _, err := os.Stat(authFilePathFn()); err == nil {
+		t.Fatal("high-churn acw_tc must not write the auth file")
+	}
+
+	setCookie = "web_session=rotated; Path=/"
+	if _, _, err := c.getJSON("/api/sns/web/v2/user/me", nil); err != nil {
+		t.Fatalf("web_session request: %v", err)
+	}
+	data, err := os.ReadFile(authFilePathFn())
+	if err != nil {
+		t.Fatalf("auth file not written on web_session rotation: %v", err)
+	}
+	if !strings.Contains(string(data), "rotated") {
+		t.Errorf("auth file misses the rotated session: %s", data)
+	}
+}
+
+// TestRiskResolutionPersistsJar pins that a resolved 461 challenge saves the
+// jar even when no watched cookie rotated (manual verification path).
+func TestRiskResolutionPersistsJar(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := authFilePathFn
+	authFilePathFn = func() string { return dir + "/xhs-auth.json" }
+	t.Cleanup(func() { authFilePathFn = oldPath })
+
+	calls := 0
+	c := newXHSClient(clientOptions{onRisk: func(sig riskSignal, cookies map[string]string) (bool, map[string]string) {
+		return true, nil
+	}})
+	c.http = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		calls++
+		status := httpStatusRisk
+		body := "{}"
+		if calls > 1 {
+			status = http.StatusOK
+			body = `{"code":0,"data":{}}`
+		}
+		return &http.Response{
+			StatusCode: status,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    r,
+		}, nil
+	})}
+	c.cookies.set("a1", generateA1())
+	if _, _, err := c.getJSON("/api/sns/web/v2/user/me", nil); err != nil {
+		t.Fatalf("getJSON: %v", err)
+	}
+	if _, err := os.Stat(authFilePathFn()); err != nil {
+		t.Fatalf("resolved risk must persist the jar: %v", err)
+	}
+}
+
+// TestWarmupPersistOnlyWithSession pins the warmup gate: anonymous warmup
+// must not create an auth file, a logged-in one must persist.
+func TestWarmupPersistOnlyWithSession(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := authFilePathFn
+	authFilePathFn = func() string { return dir + "/xhs-auth.json" }
+	t.Cleanup(func() { authFilePathFn = oldPath })
+
+	c := newXHSClient(clientOptions{})
+	persistWarmupJar(c)
+	if _, err := os.Stat(authFilePathFn()); err == nil {
+		t.Fatal("anonymous warmup must not create the auth file")
+	}
+	c.cookies.set("web_session", "s")
+	persistWarmupJar(c)
+	if _, err := os.Stat(authFilePathFn()); err != nil {
+		t.Fatalf("logged-in warmup must persist: %v", err)
 	}
 }
 

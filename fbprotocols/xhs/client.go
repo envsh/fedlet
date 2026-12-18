@@ -512,8 +512,14 @@ func (c *xhsClient) doSigned(o signHeadersOptions) (*http.Response, []byte, *sig
 	if xhsDebug {
 		dumpSignedResp(full, resp, data)
 	}
+	before := watchedCookieValues(c)
 	c.cookies.captureCookies(resp.Header)
 	c.cookies.captureCookieMeta(resp.Header)
+	if watchedCookieValuesChanged(c, before) {
+		// Session/WAF cookies rotated: persist so a restart keeps the
+		// renewed jar.
+		saveAuthFor(c)
+	}
 	return resp, data, h, nil
 }
 
@@ -572,6 +578,9 @@ func (c *xhsClient) exec(o signHeadersOptions) ([]byte, int, error) {
 		if err != nil {
 			return nil, 0, err
 		}
+		// A resolved challenge renews the jar even when no watched cookie
+		// rotated (manual verification): persist it.
+		saveAuthFor(c)
 		return data2, resp2.StatusCode, nil
 	}
 	return data, status, nil

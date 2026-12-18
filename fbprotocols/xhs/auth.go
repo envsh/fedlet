@@ -193,6 +193,9 @@ func recordAuthDiag(ev authDiagEvent) {
 var (
 	authMu      sync.Mutex
 	lastAuthErr error
+	// authSaveMu serializes writes to the auth file: the poll loop and the
+	// login UI can persist concurrently.
+	authSaveMu sync.Mutex
 )
 
 // session is the shared client: cookie jar + signed transport. It is created
@@ -265,6 +268,7 @@ func warmupVisitor(c *xhsClient) {
 				c.cookies.set(k, v)
 			}
 			c.syncFromJar()
+			persistWarmupJar(c)
 		}
 		logPrefix("warmup absorbed %d cookies", len(jar))
 	})
@@ -711,8 +715,11 @@ func authFilePath() string {
 	return filepath.Join(home, ".config", "fedlet", "xhs-auth.json")
 }
 
+// authFilePathFn is injectable so tests never touch the real config dir.
+var authFilePathFn = authFilePath
+
 func loadAuthInto(c *xhsClient) {
-	data, err := os.ReadFile(authFilePath())
+	data, err := os.ReadFile(authFilePathFn())
 	if err != nil {
 		return
 	}
@@ -740,7 +747,14 @@ func loadAuthInto(c *xhsClient) {
 }
 
 func saveAuth() {
-	c := client()
+	saveAuthFor(client())
+}
+
+// saveAuthFor persists c's cookie jar and auth identity. Writes are
+// serialized: the poll loop and the login UI can save concurrently.
+func saveAuthFor(c *xhsClient) {
+	authSaveMu.Lock()
+	defer authSaveMu.Unlock()
 	f := authFileJSON{
 		Cookies: c.cookies.all(),
 	}
@@ -756,13 +770,47 @@ func saveAuth() {
 		log.Printf("xhs: save auth marshal error: %v", err)
 		return
 	}
-	p := authFilePath()
+	p := authFilePathFn()
 	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 		log.Printf("xhs: save auth mkdir error: %v", err)
 		return
 	}
 	if err := os.WriteFile(p, data, 0600); err != nil {
 		log.Printf("xhs: save auth write error: %v", err)
+	}
+}
+
+// watchedCookies are the jar entries whose rotation is worth persisting: the
+// session identity and the short-lived WAF fingerprint. High-churn cookies
+// (acw_tc, sec_poison_id) are deliberately excluded to avoid a write per
+// request.
+var watchedCookies = []string{"web_session", xhsWebSessionName, webSessionSecCookie, "websectiga"}
+
+// watchedCookieValues snapshots the watched entries before a response is
+// folded into the jar.
+func watchedCookieValues(c *xhsClient) map[string]string {
+	out := make(map[string]string, len(watchedCookies))
+	for _, n := range watchedCookies {
+		out[n] = c.cookies.get(n)
+	}
+	return out
+}
+
+// watchedCookieValuesChanged reports whether any watched entry rotated.
+func watchedCookieValuesChanged(c *xhsClient, before map[string]string) bool {
+	for _, n := range watchedCookies {
+		if c.cookies.get(n) != before[n] {
+			return true
+		}
+	}
+	return false
+}
+
+// persistWarmupJar saves the warmed jar only for a logged-in session:
+// anonymous runs must not create an auth file.
+func persistWarmupJar(c *xhsClient) {
+	if c.cookies.get(xhsWebSessionName) != "" || c.cookies.get("web_session") != "" {
+		saveAuthFor(c)
 	}
 }
 
