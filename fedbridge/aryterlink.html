@@ -27,6 +27,7 @@ table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',mon
 .hint{color:#8b949e;font-size:12px}
 .row{margin:4px 0}
 .term-out{min-height:160px;max-height:420px}
+.thumb{max-width:120px;max-height:80px;border:1px solid #30363d;vertical-align:middle;margin-right:6px}
 </style>
 </head>
 <body>
@@ -42,6 +43,8 @@ table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',mon
   <div class="tab" data-tab="tools" onclick="showTab('tools')">工具</div>
   <div class="tab" data-tab="terminal" onclick="showTab('terminal')">终端</div>
 </div>
+
+<div id="cap-hint" class="hint" style="margin-bottom:12px"></div>
 
 <div id="pane-device">
   <div class="card"><h2>电池</h2><button onclick="call('battery',{},'out-battery',renderKV)">读取</button><pre id="out-battery"></pre></div>
@@ -96,12 +99,32 @@ function $(id){return document.getElementById(id);}
 function val(id){var e=$(id);return e?e.value:'';}
 function num(id){var n=parseInt(val(id),10);return isNaN(n)?0:n;}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+var autoTimer=null;
+function stopAuto(){ if(autoTimer){clearInterval(autoTimer);autoTimer=null;} }
+function startAuto(action,body,outId){
+  stopAuto();
+  call(action,body,outId,renderKV);
+  autoTimer=setInterval(function(){call(action,body,outId,renderKV);},30000);
+}
 function showTab(name){
   var tabs=document.querySelectorAll('.tab');
   for(var i=0;i<tabs.length;i++){var t=tabs[i];t.className=t.getAttribute('data-tab')===name?'tab active':'tab';}
   var panes=['device','comm','media','network','tools','terminal'];
   for(var j=0;j<panes.length;j++){$('pane-'+panes[j]).style.display=panes[j]===name?'':'none';}
   if(name==='terminal'&&!$('term-cwd').getAttribute('data-loaded')){loadCwd();}
+  if(name==='device'){startAuto('battery',{},'out-battery');}
+  else if(name==='network'){startAuto('wifi/info',{},'out-wifi');}
+  else{stopAuto();}
+}
+function loadCapabilities(){
+  call('capabilities',{},null,function(d){
+    if(!d) return;
+    var avail=d.available||{};
+    var missing=[];
+    for(var k in avail){ if(!avail[k]) missing.push(k); }
+    var txt='Termux:API 缺失: '+(missing.length?missing.join(', '):'无')+' · 终端: '+(d.terminal?'已启用':'关闭');
+    $('cap-hint').innerHTML=esc(txt);
+  });
 }
 function call(action,body,outId,render){
   var xhr=new XMLHttpRequest();
@@ -161,7 +184,11 @@ function renderFiles(files){
   var html='<table class="kv"><tr><th>name</th><th>size</th><th>type</th><th></th></tr>';
   for(var i=0;i<files.length;i++){
     var f=files[i];
-    html+='<tr><td><a href="/aryterlink/res/'+encodeURIComponent(f.name)+'" target="_blank">'+esc(f.name)+'</a></td><td>'+esc(String(f.size))+'</td><td>'+esc(f.type)+'</td><td><button class="red" data-name="'+esc(f.name)+'" onclick="delRes(this.getAttribute(\'data-name\'))">删除</button></td></tr>';
+    var url='/aryterlink/res/'+encodeURIComponent(f.name);
+    var preview='';
+    if(f.type==='image') preview='<img class="thumb" src="'+url+'">';
+    else if(f.type==='audio') preview='<audio controls src="'+url+'"></audio> ';
+    html+='<tr><td>'+preview+'<a href="'+url+'" target="_blank">'+esc(f.name)+'</a></td><td>'+esc(String(f.size))+'</td><td>'+esc(f.type)+'</td><td><button class="red" data-name="'+esc(f.name)+'" onclick="delRes(this.getAttribute(\'data-name\'))">删除</button></td></tr>';
   }
   return html+'</table>';
 }
@@ -194,6 +221,7 @@ function loadCwd(){
   });
 }
 function clearTerm(){ $('term-out').innerHTML=''; }
+loadCapabilities();
 document.getElementById('term-cmd').onkeydown=function(e){ e=e||window.event; if(e.keyCode===13){ runTerm(); return false; } };
 </script>
 </body>

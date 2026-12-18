@@ -64,11 +64,15 @@ func init() {
 		"wakelock":            aryWakeLock,
 		"open-url":            aryOpenURL,
 		"download":            aryDownload,
+		"capabilities":        aryCapabilities,
 	}
 }
 
 // handleAryPage serves the control panel.
 func handleAryPage(w http.ResponseWriter, r *http.Request) {
+	// The panel embeds inline ES5 handlers; CSP still locks it to this origin.
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'")
 	serveAsset(w, "aryterlink.html", aryterlinkHTML, "text/html; charset=utf-8")
 }
 
@@ -145,6 +149,7 @@ func handleAryRes(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Disposition", disp+`; filename="`+name+`"`)
 	_, _ = w.Write(data)
 }
@@ -273,7 +278,7 @@ func aryTerminal(p map[string]any) (any, error) {
 		case "", "~":
 			target, _ = os.UserHomeDir()
 		case "-":
-			target = cwd
+			target = aryPreviousCwd()
 		}
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(cwd, target)
@@ -282,7 +287,7 @@ func aryTerminal(p map[string]any) (any, error) {
 		if info, err := os.Stat(target); err != nil || !info.IsDir() {
 			return map[string]any{"success": false, "output": "cd: " + target + ": No such directory", "cwd": cwd}, nil
 		}
-		arySetCwd(target)
+		arySwapCwd(target)
 		return map[string]any{"success": true, "output": "", "cwd": target}, nil
 	}
 	out, err := runCmdsFn(30*time.Second, cwd, "/bin/sh", "-c", cmd)
@@ -312,10 +317,11 @@ func aryFingerprint(p map[string]any) (any, error) {
 	if json.Unmarshal([]byte(out), &v) == nil {
 		result, _ := v["auth_result"].(string)
 		return map[string]any{
-			"success":       true,
-			"auth_result":   result,
-			"authenticated": result == "AUTH_RESULT_SUCCESS",
-			"errors":        v["errors"],
+			"success":         true,
+			"auth_result":     result,
+			"authenticated":   result == "AUTH_RESULT_SUCCESS",
+			"failed_attempts": v["failed_attempts"],
+			"errors":          v["errors"],
 		}, nil
 	}
 	return map[string]any{"success": false, "output": out}, nil
@@ -656,4 +662,27 @@ func aryDownload(p map[string]any) (any, error) {
 	}
 	out, err := runTermuxTimeout(30*time.Second, "termux-download", u)
 	return cmdResult(out, err), nil
+}
+
+// aryTermuxFeatures lists the Termux:API commands the page can use.
+var aryTermuxFeatures = []string{
+	"termux-battery-status", "termux-fingerprint", "termux-brightness",
+	"termux-sms-list", "termux-sms-send", "termux-torch", "termux-call-log",
+	"termux-telephony-call", "termux-camera-photo", "termux-location",
+	"termux-clipboard-get", "termux-clipboard-set", "termux-contact-list",
+	"termux-wifi-connectioninfo", "termux-wifi-enable", "termux-wifi-scaninfo",
+	"termux-notification", "termux-notification-remove", "termux-tts-speak",
+	"termux-tts-engines", "termux-toast", "termux-vibrate",
+	"termux-record-audio", "termux-sensor", "termux-wake-lock",
+	"termux-wake-unlock", "termux-open-url", "termux-download",
+}
+
+// aryCapabilities reports which Termux:API commands and the terminal are
+// available (the page uses it to explain missing features).
+func aryCapabilities(p map[string]any) (any, error) {
+	avail := make(map[string]bool, len(aryTermuxFeatures))
+	for _, n := range aryTermuxFeatures {
+		avail[n] = termuxHas(n)
+	}
+	return map[string]any{"success": true, "available": avail, "terminal": aryTerminalOn}, nil
 }

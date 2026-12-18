@@ -183,6 +183,105 @@ func TestAryListResFiltersExtensions(t *testing.T) {
 	}
 }
 
+func TestAryPageServes(t *testing.T) {
+	w := httptest.NewRecorder()
+	handleAryPage(w, httptest.NewRequest("GET", "/fedlet/aryterlink", nil))
+	if w.Code != 200 {
+		t.Fatalf("code = %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Fatalf("content-type = %q", ct)
+	}
+	if w.Header().Get("Content-Security-Policy") == "" {
+		t.Fatal("page must carry a CSP")
+	}
+	if !strings.Contains(w.Body.String(), "AryterLink") {
+		t.Fatal("page body missing the title")
+	}
+}
+
+func TestAryAPIDispatchStubbed(t *testing.T) {
+	old, had := aryActions["__test__"]
+	aryActions["__test__"] = func(map[string]any) (any, error) {
+		return map[string]any{"success": true, "echo": "hello"}, nil
+	}
+	defer func() {
+		if had {
+			aryActions["__test__"] = old
+		} else {
+			delete(aryActions, "__test__")
+		}
+	}()
+	req := httptest.NewRequest("POST", "/api/aryterlink/__test__", strings.NewReader(`{"x":1}`))
+	req.Header.Set("Origin", "http://"+req.Host)
+	req.Header.Set("X-Aryterlink", "1")
+	w := httptest.NewRecorder()
+	handleAryAPI(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "hello") {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestAryDownloadValidatesURL(t *testing.T) {
+	if _, err := aryDownload(map[string]any{"url": "ftp://x"}); err == nil {
+		t.Fatal("non-http URL must be rejected")
+	}
+	if _, err := aryDownload(map[string]any{"url": "file:///etc/passwd", "method": "wget"}); err == nil {
+		t.Fatal("file URL must be rejected")
+	}
+}
+
+func TestAryCapabilities(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "termux-battery-status"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	res, err := aryCapabilities(map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	avail := res.(map[string]any)["available"].(map[string]bool)
+	if !avail["termux-battery-status"] {
+		t.Fatal("installed command must be reported available")
+	}
+	if avail["termux-sms-send"] {
+		t.Fatal("missing command must be reported unavailable")
+	}
+}
+
+func TestAryTerminalCdPrev(t *testing.T) {
+	oldOn, oldRun := aryTerminalOn, runCmdsFn
+	aryTerminalOn = true
+	defer func() {
+		aryTerminalOn = oldOn
+		runCmdsFn = oldRun
+	}()
+	runCmdsFn = func(timeout time.Duration, cwd string, name string, args ...string) (string, error) {
+		return "", nil
+	}
+	oldCwd := aryShellCwd()
+	defer arySetCwd(oldCwd)
+
+	first := t.TempDir()
+	second := t.TempDir()
+	if _, err := aryTerminal(map[string]any{"cmd": "cd " + first}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aryTerminal(map[string]any{"cmd": "cd " + second}); err != nil {
+		t.Fatal(err)
+	}
+	if got := aryShellCwd(); got != second {
+		t.Fatalf("cwd = %q, want %q", got, second)
+	}
+	if _, err := aryTerminal(map[string]any{"cmd": "cd -"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := aryShellCwd(); got != first {
+		t.Fatalf("cd - = %q, want %q", got, first)
+	}
+}
+
 func TestAryClampAndClean(t *testing.T) {
 	if got := aryClamp(300, 0, 255); got != 255 {
 		t.Fatalf("clamp high = %d", got)

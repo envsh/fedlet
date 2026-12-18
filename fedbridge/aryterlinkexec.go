@@ -126,27 +126,54 @@ func aryListRes() []aryResFile {
 // ---- shared terminal state ----
 
 var (
-	aryCwdMu sync.Mutex
-	aryCwd   string
+	aryCwdMu   sync.Mutex
+	aryCwd     string
+	aryPrevCwd string
 )
+
+// aryHome is the fallback working directory.
+func aryHome() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "/"
+	}
+	return home
+}
 
 // aryShellCwd returns the shared shell working directory.
 func aryShellCwd() string {
 	aryCwdMu.Lock()
 	defer aryCwdMu.Unlock()
 	if aryCwd == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "/"
-		}
-		aryCwd = home
+		aryCwd = aryHome()
 	}
 	return aryCwd
 }
 
-// arySetCwd stores the shared shell working directory.
+// arySetCwd stores the shared shell working directory without touching the
+// `cd -` history.
 func arySetCwd(dir string) {
 	aryCwdMu.Lock()
 	aryCwd = dir
 	aryCwdMu.Unlock()
+}
+
+// arySwapCwd stores dir and remembers the previous one for `cd -`.
+func arySwapCwd(dir string) {
+	aryCwdMu.Lock()
+	if aryCwd == "" {
+		aryCwd = aryHome()
+	}
+	aryPrevCwd, aryCwd = aryCwd, dir
+	aryCwdMu.Unlock()
+}
+
+// aryPreviousCwd returns the directory before the last cd.
+func aryPreviousCwd() string {
+	aryCwdMu.Lock()
+	defer aryCwdMu.Unlock()
+	if aryPrevCwd == "" {
+		return aryHome()
+	}
+	return aryPrevCwd
 }
