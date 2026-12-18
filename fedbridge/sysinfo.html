@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sysinfo - Fedlet</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
+h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
+h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:12px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
+table.kv{width:100%;border-collapse:collapse}
+table.kv th{text-align:left;padding:2px 12px 2px 0;color:#8b949e;font-weight:400;white-space:nowrap;vertical-align:top}
+table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',monospace;word-wrap:break-word;word-break:break-all}
+.peer-item{padding:10px 14px;margin-bottom:6px;border-radius:6px;background:#0d1117;border:1px solid #30363d}
+.peer-num{color:#8b949e;font-size:13px;margin-right:10px}
+.peer-id{font-family:'SF Mono','Consolas','Liberation Mono',monospace;font-size:13px;color:#c9d1d9;word-wrap:break-word;word-break:break-all}
+.hint{color:#666;font-size:14px}
+.err{color:#b00020}
+button{font-size:12px;background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:2px 10px;cursor:pointer}
+</style>
+</head>
+<body>
+<h1>Sysinfo</h1>
+<div id="fedlet-nav"></div>
+<script src="/fedlet/nav.js" defer></script>
+
+<div class="card">
+  <h2>System <button onclick="loadSysinfo()">Refresh</button></h2>
+  <table class="kv" id="unameTable"></table>
+</div>
+<div class="card">
+  <h2>WiFi</h2>
+  <div id="wifiInfo">loading...</div>
+</div>
+<div class="card">
+  <h2>IP Addresses</h2>
+  <div id="ipList">loading...</div>
+</div>
+
+<script>
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function loadSysinfo(){
+  var xhr=new XMLHttpRequest();
+  xhr.open('GET','/api/sysinfo',true);
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    if(xhr.status<200 || xhr.status>=300){ document.getElementById('wifiInfo').innerHTML='<span class="err">failed to load sysinfo</span>'; return; }
+    var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){ document.getElementById('wifiInfo').innerHTML='<span class="err">bad json</span>'; return; }
+    renderSysinfo(d);
+  };
+  xhr.onerror=function(){ document.getElementById('wifiInfo').innerHTML='<span class="err">network error</span>'; };
+  xhr.send(null);
+}
+function renderSysinfo(d){
+  var rows=[];
+  var u=d.uname || {};
+  var keys=['sysname','nodename','release','version','machine','raw'];
+  for(var i=0;i<keys.length;i++){
+    var k=keys[i];
+    rows.push('<tr><th>'+k+'</th><td>'+esc(u[k]||'')+'</td></tr>');
+  }
+  document.getElementById('unameTable').innerHTML=rows.join('');
+  var w=d.wifi || {};
+  document.getElementById('wifiInfo').innerHTML='SSID: <b>'+esc(w.ssid||'(unknown)')+'</b> <span class="hint">source: '+esc(w.source||'none')+'</span>';
+  var ips=d.ips || [];
+  var html=[];
+  for(var j=0;j<ips.length;j++){
+    var n=ips[j];
+    var alines=[];
+    for(var m=0;m<(n.addrs||[]).length;m++) alines.push('<div>'+esc(n.addrs[m])+'</div>');
+    html.push('<div class="peer-item"><span class="peer-num">'+esc(n.name)+'</span>'+(n.up?'':'<span class="hint">(down) </span>')+(n.loopback?'<span class="hint">(loopback) </span>':'')+'<div class="peer-id">'+alines.join('')+'</div></div>');
+  }
+  document.getElementById('ipList').innerHTML=html.join('')||'<div class="hint">no addresses</div>';
+}
+loadSysinfo();
+setInterval(loadSysinfo, 10000);
+</script>
+</body>
+</html>
