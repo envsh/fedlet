@@ -100,6 +100,36 @@ func TestPlainUpload(t *testing.T) {
 	}
 }
 
+// TestPlainUploadPartialFailure pins that already-saved files are reported
+// when a later file fails.
+func TestPlainUploadPartialFailure(t *testing.T) {
+	dir := withSyncDir(t)
+	if err := os.MkdirAll(filepath.Join(dir, "sub", "blocked.txt"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for _, name := range []string{"ok.txt", "blocked.txt"} {
+		fw, err := mw.CreateFormFile("file", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fw.Write([]byte("hi"))
+	}
+	_ = mw.WriteField("path", "sub")
+	_ = mw.Close()
+
+	req := httptest.NewRequest("POST", "/api/plainapp/files/upload", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", "http://"+req.Host)
+	req.Header.Set("X-Plainapp", "1")
+	w := httptest.NewRecorder()
+	handlePlainAPI(w, req)
+	if !strings.Contains(w.Body.String(), `"files":["ok.txt"]`) {
+		t.Fatalf("reply = %s, want the saved file reported", w.Body.String())
+	}
+}
+
 func TestPlainMediaWhitelist(t *testing.T) {
 	dir := withSyncDir(t)
 	if err := os.WriteFile(filepath.Join(dir, "a.mp3"), []byte("ID3"), 0644); err != nil {

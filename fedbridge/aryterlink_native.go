@@ -43,7 +43,7 @@ var runStdinFn = func(timeout time.Duration, stdin string, name string, args ...
 
 // aryNotify shows a desktop notification; urgency is notify-send's
 // low/normal/critical.
-func aryNotify(title, content, urgency string) (bool, string) {
+func aryNotify(title, content, urgency string) (map[string]any, bool) {
 	switch runtime.GOOS {
 	case "darwin":
 		if hasBin("osascript") {
@@ -52,12 +52,12 @@ func aryNotify(title, content, urgency string) (bool, string) {
 				"-e", "display notification (item 2 of argv) with title (item 1 of argv)",
 				"-e", "end run",
 				title, content)
-			return err == nil, strings.TrimSpace(out)
+			return map[string]any{"success": err == nil, "output": strings.TrimSpace(out + " " + errStr(err))}, true
 		}
 	case "windows":
 		if hasBin("msg") {
-			_, err := runNative("msg", "*", title+": "+content)
-			return err == nil, errStr(err)
+			out, err := runNative("msg", "*", title+": "+content)
+			return map[string]any{"success": err == nil, "output": strings.TrimSpace(out + " " + errStr(err))}, true
 		}
 	default:
 		if hasBin("notify-send") {
@@ -66,10 +66,10 @@ func aryNotify(title, content, urgency string) (bool, string) {
 				args = append([]string{"-u", urgency}, args...)
 			}
 			out, err := runNative("notify-send", args...)
-			return err == nil, strings.TrimSpace(out)
+			return map[string]any{"success": err == nil, "output": strings.TrimSpace(out + " " + errStr(err))}, true
 		}
 	}
-	return false, ""
+	return nil, false
 }
 
 // ---- battery ----
@@ -266,29 +266,29 @@ func aryBrightnessNative(set bool, level int) (map[string]any, bool) {
 // ---- WiFi switch / explicit scan ----
 
 // aryWifiToggleNative switches WiFi through NetworkManager.
-func aryWifiToggleNative(on bool) (string, bool) {
+func aryWifiToggleNative(on bool) (map[string]any, bool) {
 	if runtime.GOOS != "linux" || !hasBin("nmcli") {
-		return "", false
+		return nil, false
 	}
 	state := "off"
 	if on {
 		state = "on"
 	}
 	out, err := runNative("nmcli", "radio", "wifi", state)
-	return strings.TrimSpace(out + " " + errStr(err)), true
+	return map[string]any{"success": err == nil, "output": strings.TrimSpace(out + " " + errStr(err))}, true
 }
 
 // aryWifiScanNative performs an explicit rescan (the Scan button) and returns
 // the access points.
-func aryWifiScanNative() ([]sysinfoAP, string, bool) {
+func aryWifiScanNative() (map[string]any, bool) {
 	if runtime.GOOS != "linux" || !hasBin("nmcli") {
-		return nil, "", false
+		return nil, false
 	}
 	out, err := runNative("nmcli", "-t", "-f", "IN-USE,SSID,BSSID,SIGNAL,SECURITY,FREQ", "dev", "wifi", "list", "--rescan", "yes")
 	if err != nil {
-		return nil, errStr(err), true
+		return map[string]any{"success": false, "output": errStr(err)}, true
 	}
-	return finalizeAPs(parseNmcliAPs(out)), "nmcli", true
+	return map[string]any{"success": true, "data": finalizeAPs(parseNmcliAPs(out)), "source": "nmcli"}, true
 }
 
 // ---- fingerprint ----
@@ -385,9 +385,9 @@ var (
 
 // aryWakeNative starts/stops a sleep inhibitor (macOS caffeinate or Linux
 // systemd-inhibit); ok is false when no tool exists.
-func aryWakeNative(lock bool) (string, bool) {
+func aryWakeNative(lock bool) (map[string]any, bool) {
 	if runtime.GOOS == "windows" {
-		return "", false
+		return nil, false
 	}
 	aryWakeMu.Lock()
 	defer aryWakeMu.Unlock()
@@ -395,29 +395,28 @@ func aryWakeNative(lock bool) (string, bool) {
 		if aryWakeCmd != nil {
 			_ = aryWakeCmd.Process.Kill()
 			aryWakeCmd = nil
-			return "", true
 		}
-		return "", true
+		return map[string]any{"success": true}, true
 	}
 	if aryWakeCmd != nil {
-		return "already locked", true
+		return map[string]any{"success": true, "output": "already locked"}, true
 	}
 	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
 		if !hasBin("caffeinate") {
-			return "", false
+			return nil, false
 		}
 		cmd = exec.Command("caffeinate", "-d", "-t", "3600")
 	} else {
 		if !hasBin("systemd-inhibit") {
-			return "", false
+			return nil, false
 		}
 		cmd = exec.Command("systemd-inhibit", "--what=idle:sleep", "--who=aryterlink", "--why=web panel", "sleep", "3600")
 	}
 	if err := cmd.Start(); err != nil {
-		return errStr(err), false
+		return map[string]any{"success": false, "output": errStr(err)}, true
 	}
 	aryWakeCmd = cmd
 	go func() { _ = cmd.Wait() }()
-	return "", true
+	return map[string]any{"success": true}, true
 }

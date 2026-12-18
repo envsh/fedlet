@@ -176,7 +176,10 @@ func TestAryListResFiltersExtensions(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "skip.txt"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	files := aryListRes()
+	files, err := aryListRes()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(files) != 2 {
 		t.Fatalf("files = %+v", files)
 	}
@@ -371,9 +374,9 @@ func TestAryNotifyNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	ok, _ := aryNotify("title", "body", "")
-	if !ok {
-		t.Fatal("notify-send stub not used")
+	res, ok := aryNotify("title", "body", "")
+	if !ok || res["success"] != true {
+		t.Fatalf("notify-send stub not used: %v/%v", res, ok)
 	}
 	b, err := os.ReadFile(flag)
 	if err != nil {
@@ -477,8 +480,57 @@ func TestAryWakeNativeUnlock(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no desktop wake lock")
 	}
-	if _, ok := aryWakeNative(false); !ok {
-		t.Fatal("unlock must be idempotent on a supported desktop")
+	if res, ok := aryWakeNative(false); !ok || res["success"] != true {
+		t.Fatalf("unlock must be idempotent on a supported desktop: %v/%v", res, ok)
+	}
+}
+
+// TestAryCommandFailures pins that a failed native command is reported as
+// success:false instead of being hardcoded to true.
+func TestAryCommandFailures(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux native backends")
+	}
+	dir := t.TempDir()
+	for _, bin := range []string{"nmcli", "notify-send"} {
+		if err := os.WriteFile(filepath.Join(dir, bin), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+
+	cases := []struct {
+		name string
+		fn   func() (any, error)
+	}{
+		{"wifi/toggle", func() (any, error) { return aryWifiToggle(map[string]any{"state": "true"}) }},
+		{"wifi/scan", func() (any, error) { return aryWifiScan(map[string]any{}) }},
+		{"notification", func() (any, error) { return aryNotification(map[string]any{"title": "t", "content": "c"}) }},
+	}
+	for _, tc := range cases {
+		res, err := tc.fn()
+		if err != nil {
+			t.Fatalf("%s: err = %v", tc.name, err)
+		}
+		m := res.(map[string]any)
+		if m["success"] != false {
+			t.Fatalf("%s: success = %v, want false (%v)", tc.name, m["success"], m)
+		}
+	}
+}
+
+// TestAryListResError pins that an unreadable media dir is an error, not an
+// empty list.
+func TestAryListResError(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notadir")
+	if err := os.WriteFile(file, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := aryResDirFn
+	aryResDirFn = func() string { return filepath.Join(file, "res") }
+	defer func() { aryResDirFn = old }()
+	if _, err := aryListRes(); err == nil {
+		t.Fatal("unreadable media dir must be an error")
 	}
 }
 

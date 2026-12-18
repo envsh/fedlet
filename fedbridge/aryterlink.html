@@ -46,6 +46,7 @@ table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',mon
 </div>
 
 <div id="cap-hint" class="hint" style="margin-bottom:12px"></div>
+<div id="page-msg" class="err" style="margin-bottom:12px"></div>
 
 <div id="pane-device">
   <div class="card"><h2>电池</h2><button onclick="call('battery',{},'out-battery',reply)" title="读取电池状态">读取</button><pre id="out-battery"></pre></div>
@@ -121,8 +122,9 @@ function showTab(name){
   else{stopAuto();}
 }
 function loadCapabilities(){
-  call('capabilities',{},null,function(d){
-    if(!d) return;
+  call('capabilities',{},null,function(d,status){
+    if(status<200||status>=300){ $('cap-hint').innerHTML=esc('capabilities: HTTP '+status); return; }
+    if(!d||d.success===false){ $('cap-hint').innerHTML=esc((d&&(d.output||d.error))||'capabilities unavailable'); return; }
     var avail=d.available||{};
     var missing=[];
     for(var k in avail){ if(!avail[k]) missing.push(k); }
@@ -135,21 +137,41 @@ function loadCapabilities(){
 }
 function call(action,body,outId,render){
   var xhr=new XMLHttpRequest();
+  var done=false;
+  var msg=$('page-msg');
+  if(msg) msg.innerHTML=esc('请求中: '+action+' …');
   xhr.open('POST','/api/aryterlink/'+action,true);
   xhr.setRequestHeader('Content-Type','application/json');
   xhr.setRequestHeader('X-Aryterlink','1');
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
+    done=true;
+    if(msg) msg.innerHTML='';
     var d=null;try{d=JSON.parse(xhr.responseText);}catch(e){}
-    if(render){render(d,xhr.status);return;}
     var out=outId?$(outId):null;
+    if(render){
+      // The callback may return the HTML to show (reply/renderKV) or write the
+      // DOM itself and return nothing.
+      var rendered=render(d,xhr.status);
+      if(out && rendered!==undefined && rendered!==null) out.innerHTML=rendered;
+      return;
+    }
     if(!out) return;
-    if(xhr.status<200||xhr.status>=300){out.innerHTML=esc('HTTP '+xhr.status+' '+(d?JSON.stringify(d):xhr.responseText));return;}
+    if(xhr.status<200||xhr.status>=300){out.innerHTML='<span class="err">'+esc('HTTP '+xhr.status+' '+(d?JSON.stringify(d):xhr.responseText))+'</span>';return;}
     out.innerHTML=renderKV(d);
   };
   xhr.onerror=function(){
-    if(render){render(null,0);return;}
-    var out=outId?$(outId):null;if(out)out.innerHTML='network error';
+    if(done) return;
+    done=true;
+    var m='network error';
+    if(msg) msg.innerHTML=esc(m);
+    if(render){
+      var rendered=render({error:m},0);
+      var out=outId?$(outId):null;
+      if(out && rendered!==undefined && rendered!==null) out.innerHTML=rendered;
+      return;
+    }
+    var out2=outId?$(outId):null;if(out2)out2.innerHTML=m;
   };
   xhr.send(JSON.stringify(body||{}));
 }
@@ -168,6 +190,7 @@ function renderKV(d){
   if(d.files!==undefined) return renderFiles(d.files);
   if(d.engines!==undefined) return renderAny(d.engines);
   if(d.sensors!==undefined) return renderAny(d.sensors);
+  if(d.content!==undefined) return esc(String(d.content));
   if(d.output!==undefined) return esc(String(d.output));
   return esc(JSON.stringify(d,null,2));
 }
@@ -240,7 +263,7 @@ function runTerm(){
     out.innerHTML+=esc('$ '+cmd+'\n'+(d&&d.output!==undefined?d.output:'')+'\n');
     out.scrollTop=out.scrollHeight;
     termHistory.push(cmd); termIdx=-1; termDraft='';
-    $('term-cmd').value='';
+    if(!d || d.success!==false) $('term-cmd').value='';
   });
 }
 function loadCwd(){
@@ -251,6 +274,7 @@ function loadCwd(){
 }
 function clearTerm(){ $('term-out').innerHTML=''; }
 loadCapabilities();
+startAuto('battery',{},'out-battery');
 document.getElementById('term-cmd').onkeydown=function(e){
   e=e||window.event;
   if(e.keyCode===13){ runTerm(); return false; }

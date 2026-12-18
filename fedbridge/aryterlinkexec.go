@@ -99,13 +99,13 @@ type aryResFile struct {
 }
 
 // aryListRes lists the media dir (newest first), whitelisting extensions.
-func aryListRes() []aryResFile {
+func aryListRes() ([]aryResFile, error) {
 	if err := os.MkdirAll(aryResDirFn(), 0700); err != nil {
-		return nil
+		return nil, err
 	}
 	entries, err := os.ReadDir(aryResDirFn())
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]aryResFile, 0, len(entries))
 	for _, e := range entries {
@@ -131,7 +131,7 @@ func aryListRes() []aryResFile {
 		out = append(out, aryResFile{Name: e.Name(), Size: info.Size(), Mtime: info.ModTime().Unix(), Type: typ, Mime: mime})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Mtime > out[j].Mtime })
-	return out
+	return out, nil
 }
 
 // ---- shared terminal state ----

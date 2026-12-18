@@ -296,11 +296,12 @@ function mediaPlay(name){
   var url='/plainapp/media?path='+encodeURIComponent(p);
   var ext=mediaExt(name);
   var html;
-  if(ext==='jpg'||ext==='jpeg'||ext==='png'||ext==='gif'||ext==='webp'){ html='<img src="'+url+'" style="max-width:100%">'; }
-  else if(ext==='mp4'||ext==='webm'||ext==='mkv'){ html='<video controls autoplay src="'+url+'" style="max-width:100%"></video>'; }
-  else { html='<audio controls autoplay src="'+url+'"></audio>'; }
+  if(ext==='jpg'||ext==='jpeg'||ext==='png'||ext==='gif'||ext==='webp'){ html='<img src="'+url+'" style="max-width:100%" onerror="mediaError()">'; }
+  else if(ext==='mp4'||ext==='webm'||ext==='mkv'){ html='<video controls autoplay src="'+url+'" style="max-width:100%" onerror="mediaError()"></video>'; }
+  else { html='<audio controls autoplay src="'+url+'" onerror="mediaError()"></audio>'; }
   $('media-player').innerHTML='<div class="row hint">'+esc(p)+'</div>'+html;
 }
+function mediaError(){ $('media-player').innerHTML+='<div class="hint">播放失败:浏览器不支持该格式或文件不可读</div>'; }
 
 // ---- notes ----
 function loadNotes(){
@@ -358,7 +359,8 @@ function pomoRender(){
   $('pomo-time').innerHTML=(m<10?'0':'')+m+':'+(s<10?'0':'')+s;
   try{ localStorage.setItem('pomoLeft',String(pomoLeft)); }catch(e){}
 }
-function pomoTick(){ if(pomoLeft<=0){ pomoPause(); return; } pomoLeft--; pomoRender(); }
+function pomoTick(){ if(pomoLeft<=0){ pomoPause(); pomoDone(); return; } pomoLeft--; pomoRender(); }
+function pomoDone(){ $('pomo-time').innerHTML='完成!'; }
 function pomoStart(){ if(pomoTimer) return; pomoTimer=setInterval(pomoTick,1000); }
 function pomoPause(){ if(pomoTimer){ clearInterval(pomoTimer); pomoTimer=null; } }
 function pomoReset(){ pomoPause(); pomoLeft=1500; pomoRender(); }

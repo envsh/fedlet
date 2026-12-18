@@ -572,8 +572,8 @@ func aryWifiToggle(p map[string]any) (any, error) {
 		_, err := runTermux("termux-wifi-enable", state)
 		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
 	}
-	if out, ok := aryWifiToggleNative(state == "true"); ok {
-		return map[string]any{"success": true, "output": out}, nil
+	if res, ok := aryWifiToggleNative(state == "true"); ok {
+		return res, nil
 	}
 	return nil, errNoBackend
 }
@@ -587,8 +587,8 @@ func aryWifiScan(p map[string]any) (any, error) {
 		}
 		return jsonResult(out), nil
 	}
-	if aps, src, ok := aryWifiScanNative(); ok {
-		return map[string]any{"success": true, "data": aps, "source": src}, nil
+	if res, ok := aryWifiScanNative(); ok {
+		return res, nil
 	}
 	return nil, errNoBackend
 }
@@ -605,8 +605,8 @@ func aryNotification(p map[string]any) (any, error) {
 		_, err := runTermux("termux-notification", "-t", title, "-c", content, "-i", strconv.Itoa(id))
 		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
 	}
-	if ok, out := aryNotify(title, content, ""); ok {
-		return map[string]any{"success": true, "output": out}, nil
+	if res, ok := aryNotify(title, content, ""); ok {
+		return res, nil
 	}
 	return nil, errNoBackend
 }
@@ -636,9 +636,9 @@ func aryTTS(p map[string]any) (any, error) {
 		rate = 3.0
 	}
 	if aryStr(p, "engine") == "espeak" {
-		bin := "espeak-ng"
-		if !termuxHas(bin) {
-			bin = "espeak"
+		bin := firstBin("espeak-ng", "espeak")
+		if bin == "" {
+			return nil, errors.New("espeak not installed")
 		}
 		words := 80 + int((rate-0.1)/2.9*270)
 		out, err := runCmdsFn(termuxCmdTimeout, "", bin, "-s", strconv.Itoa(words), text)
@@ -709,8 +709,8 @@ func aryToast(p map[string]any) (any, error) {
 	case "gray":
 		urgency = "low"
 	}
-	if ok, out := aryNotify("AryterLink", msg, urgency); ok {
-		return map[string]any{"success": true, "output": out}, nil
+	if res, ok := aryNotify("AryterLink", msg, urgency); ok {
+		return res, nil
 	}
 	return nil, errNoBackend
 }
@@ -751,7 +751,11 @@ func aryAudioRecord(p map[string]any) (any, error) {
 
 // aryResList lists captured media.
 func aryResList(p map[string]any) (any, error) {
-	return map[string]any{"success": true, "files": aryListRes()}, nil
+	files, err := aryListRes()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"success": true, "files": files}, nil
 }
 
 // aryResDelete removes one captured file.
@@ -805,8 +809,8 @@ func aryWakeLock(p map[string]any) (any, error) {
 		_, err := runTermux(cmd)
 		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
 	}
-	if out, ok := aryWakeNative(lock); ok {
-		return map[string]any{"success": true, "output": out}, nil
+	if res, ok := aryWakeNative(lock); ok {
+		return res, nil
 	}
 	return nil, errNoBackend
 }
@@ -847,6 +851,9 @@ func aryDownload(p map[string]any) (any, error) {
 		return nil, errors.New("only http/https URLs allowed")
 	}
 	if aryStr(p, "method") == "wget" {
+		if !hasBin("wget") {
+			return nil, errors.New("wget not installed")
+		}
 		dir := aryDownloadDir()
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, err

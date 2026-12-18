@@ -300,25 +300,25 @@ func plainUpload(w http.ResponseWriter, r *http.Request) {
 	for _, hdr := range headers {
 		name := filepath.Base(hdr.Filename)
 		if name == "" || name == "." || name == "/" {
-			plainErr(w, "invalid filename")
+			plainJSON(w, map[string]any{"success": false, "error": "invalid filename", "files": saved})
 			return
 		}
 		src, err := hdr.Open()
 		if err != nil {
-			plainErr(w, err.Error())
+			plainJSON(w, map[string]any{"success": false, "error": err.Error(), "files": saved})
 			return
 		}
 		dst, err := os.Create(filepath.Join(dir, name))
 		if err != nil {
 			src.Close()
-			plainErr(w, err.Error())
+			plainJSON(w, map[string]any{"success": false, "error": err.Error(), "files": saved})
 			return
 		}
 		_, cerr := io.Copy(dst, src)
 		dst.Close()
 		src.Close()
 		if cerr != nil {
-			plainErr(w, cerr.Error())
+			plainJSON(w, map[string]any{"success": false, "error": cerr.Error(), "files": saved})
 			return
 		}
 		saved = append(saved, name)
