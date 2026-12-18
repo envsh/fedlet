@@ -7,33 +7,31 @@
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
-h1{color:#58a6ff;font-size:20px;display:flex;align-items:center;gap:12px;margin-bottom:20px}
+h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
 h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:12px}
 .card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
-.protocol-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
-.proto-item{padding:10px 14px;border-radius:6px;background:#0d1117;border:1px solid #30363d;font-size:13px}
-.proto-head{display:flex;align-items:center;gap:10px}
-.proto-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;background:#3fb950}
-.proto-name{color:#c9d1d9}
-.proto-label{color:#8b949e;font-size:12px;margin-left:auto}
+.protocol-grid{display:block}
+.proto-item{padding:10px 14px;margin-bottom:8px;border-radius:6px;background:#0d1117;border:1px solid #30363d;font-size:13px}
+.proto-head{display:block;line-height:1.6}
+.proto-dot{display:inline-block;width:10px;height:10px;margin-right:10px;border-radius:50%;background:#3fb950;vertical-align:middle}
+.proto-name{color:#c9d1d9;vertical-align:middle}
+.proto-label{color:#8b949e;font-size:12px;margin-left:10px;vertical-align:middle}
 .proto-params{margin-top:6px;padding-left:20px;font-size:12px;color:#8b949e}
 .proto-params div{line-height:1.6}
 .proto-params .key{color:#8b949e}
 .proto-params .val{color:#c9d1d9;font-family:'SF Mono','Consolas','Liberation Mono',monospace}
-.peer-list{display:grid;gap:6px}
-.peer-item{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:6px;background:#0d1117;border:1px solid #30363d;cursor:pointer;transition:border-color 0.15s}
+.peer-list{display:block}
+.peer-item{padding:10px 14px;margin-bottom:6px;border-radius:6px;background:#0d1117;border:1px solid #30363d;cursor:pointer;transition:border-color 0.15s}
 .peer-item:hover{border-color:#58a6ff}
 .peer-item.active{border-color:#1f6feb;background:#161b22}
-.peer-radio{width:16px;height:16px;border-radius:50%;border:2px solid #666;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.peer-radio{position:relative;display:inline-block;width:16px;height:16px;margin-right:10px;border-radius:50%;border:2px solid #666;vertical-align:middle}
 .peer-item.active .peer-radio{border-color:#58a6ff}
-.peer-item.active .peer-radio::after{content:'';width:8px;height:8px;border-radius:50%;background:#58a6ff}
-.peer-id{font-family:'SF Mono','Consolas','Liberation Mono',monospace;font-size:13px;color:#c9d1d9;word-break:break-all}
-.peer-num{color:#8b949e;font-size:13px;min-width:48px}
-.peer-item.peer-row{flex-direction:column;align-items:stretch;gap:6px}
-.peer-main{display:flex;align-items:center;gap:10px}
-.peer-ip{color:#8b949e;font-size:12px;margin-left:8px}
-.peer-links{display:flex;flex-wrap:wrap;gap:8px;padding-left:26px}
-.peer-link{font-size:12px;color:#58a6ff;text-decoration:none}
+.peer-item.active .peer-radio::after{content:'';position:absolute;left:2px;top:2px;width:8px;height:8px;border-radius:50%;background:#58a6ff}
+.peer-num{color:#8b949e;font-size:13px;margin-right:10px;vertical-align:middle}
+.peer-id{font-family:'SF Mono','Consolas','Liberation Mono',monospace;font-size:13px;color:#c9d1d9;word-wrap:break-word;word-break:break-all;vertical-align:middle}
+.peer-ip{color:#8b949e;font-size:12px;margin-left:8px;vertical-align:middle}
+.peer-links{display:block;padding-left:26px;margin-top:6px}
+.peer-link{display:inline-block;margin-right:8px;font-size:12px;color:#58a6ff;text-decoration:none}
 .peer-link:hover{text-decoration:underline}
 .peer-item.self{cursor:default}
 .current-peer{margin-bottom:12px;padding:8px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;font-size:13px;color:#8b949e}
@@ -62,7 +60,7 @@ h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:12px}
 </div>
 
 <div class="card">
-  <h2 style="display:flex;align-items:center;gap:12px">
+  <h2>
     Push Subscriptions (mobsub) <span id="mobsubCount" style="font-size:0.8rem;color:#8b949e"></span>
     <label style="margin-left:auto;font-size:12px;color:#8b949e;font-weight:400">
       <input type="checkbox" id="mobsubShow" onchange="renderMobsub()"> 显示密钥
@@ -75,91 +73,124 @@ h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:12px}
 <div id="errorToast" class="error-toast"></div>
 
 <script>
-async function loadProtocols() {
-  try {
-    const r = await fetch('/api/protocols')
-    const list = await r.json()
-    const html = list.map(p => {
-      const sub = p.params.length ? p.params.map(kv => {
-        const v = kv.hide ? '<span class="val">******</span>' : `<span class="val">${esc(kv.value)}</span>`
-        return `<div><span class="key">${esc(kv.key)}</span> ${v}</div>`
-      }).join('') : ''
-      return `<div class="proto-item"><div class="proto-head"><div class="proto-dot"></div><span class="proto-name">${esc(p.name)}</span><span class="proto-label">${esc(p.label)}</span></div>${sub ? '<div class="proto-params">'+sub+'</div>' : ''}</div>`
-    }).join('')
-    document.getElementById('protoList').innerHTML = html || '<div style="color:#888">no protocols registered</div>'
-  } catch(e) {
-    document.getElementById('protoList').innerHTML = '<div style="color:#c55">failed to load</div>'
-  }
+function ajax(method, url, body, ok, err){
+  var xhr = new XMLHttpRequest();
+  xhr.open(method, url, true);
+  xhr.onreadystatechange = function(){
+    if (xhr.readyState !== 4) return;
+    var j = null; try { j = JSON.parse(xhr.responseText); } catch(e) {}
+    if (xhr.status >= 200 && xhr.status < 300) { ok(j || {}); }
+    else { err(j || {error: 'HTTP ' + xhr.status}); }
+  };
+  xhr.onerror = function(){ err({error: 'network error'}); };
+  if (body !== null) { xhr.setRequestHeader('Content-Type', 'application/json'); xhr.send(JSON.stringify(body)); }
+  else { xhr.send(null); }
+}
+function getJSON(url, ok, err){ ajax('GET', url, null, ok, err); }
+function postForm(url, body, ok, err){
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', url, true);
+  xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+  xhr.onreadystatechange = function(){
+    if (xhr.readyState !== 4) return;
+    if (xhr.status >= 200 && xhr.status < 300) { ok(xhr); } else { err(xhr); }
+  };
+  xhr.onerror = function(){ err(xhr); };
+  xhr.send(body);
 }
 function esc(s) { return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]}) }
 
+function loadProtocols(){
+  getJSON('/api/protocols', function(list){
+    var html = [];
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      var sub = '';
+      if (p.params.length) {
+        var parts = [];
+        for (var j = 0; j < p.params.length; j++) {
+          var kv = p.params[j];
+          var v = kv.hide ? '<span class="val">******</span>' : '<span class="val">' + esc(kv.value) + '</span>';
+          parts.push('<div><span class="key">' + esc(kv.key) + '</span> ' + v + '</div>');
+        }
+        sub = parts.join('');
+      }
+      html.push('<div class="proto-item"><div class="proto-head"><div class="proto-dot"></div><span class="proto-name">' + esc(p.name) + '</span><span class="proto-label">' + esc(p.label) + '</span></div>' + (sub ? '<div class="proto-params">' + sub + '</div>' : '') + '</div>');
+    }
+    document.getElementById('protoList').innerHTML = html.join('') || '<div style="color:#888">no protocols registered</div>';
+  }, function(){
+    document.getElementById('protoList').innerHTML = '<div style="color:#c55">failed to load</div>';
+  });
+}
+
 function nodeRow(n) {
-  const port = location.port ? ':' + location.port : ''
-  const stfile = `http://${n.ip}${port}/stfile/`
-  const rowCls = 'peer-item peer-row' + (n.active ? ' active' : '') + (n.canSwitch ? '' : ' self')
-  const click = n.canSwitch ? ` onclick="switchPeer(${n.no})"` : ''
-  const stop = n.canSwitch ? ` onclick="event.stopPropagation()"` : ''
-  return `<div class="${rowCls}"${n.canSwitch ? ` data-no="${n.no}"` : ''}${click}>` +
-    `<div class="peer-main"><div class="peer-radio"></div>` +
-    `<span class="peer-num">${n.label}</span>` +
-    `<span class="peer-id">${n.id}</span>` +
-    `<span class="peer-ip">${n.ip}</span></div>` +
-    `<div class="peer-links"><a class="peer-link" href="${stfile}" target="_blank" rel="noopener"${stop}>stfile</a></div>` +
-    `</div>`
+  var port = location.port ? ':' + location.port : '';
+  var stfile = 'http://' + n.ip + port + '/stfile/';
+  var rowCls = 'peer-item peer-row' + (n.active ? ' active' : '') + (n.canSwitch ? '' : ' self');
+  var click = n.canSwitch ? ' onclick="switchPeer(' + n.no + ')"' : '';
+  var stop = n.canSwitch ? ' onclick="event.stopPropagation()"' : '';
+  return '<div class="' + rowCls + '"' + (n.canSwitch ? ' data-no="' + n.no + '"' : '') + click + '>' +
+    '<div class="peer-main"><div class="peer-radio"></div>' +
+    '<span class="peer-num">' + n.label + '</span>' +
+    '<span class="peer-id">' + n.id + '</span>' +
+    '<span class="peer-ip">' + n.ip + '</span></div>' +
+    '<div class="peer-links"><a class="peer-link" href="' + stfile + '" target="_blank" rel="noopener"' + stop + '>stfile</a></div>' +
+    '</div>';
 }
 
-async function loadPeers() {
-  try {
-    const r = await fetch('/api/peer')
-    const data = await r.json()
-    document.getElementById('currentPeer').innerHTML = `Current: <span>${data.peer ? data.peer : '—'}</span>`
-    const localTag = document.getElementById('localTag')
-    if (localTag) localTag.textContent = data.local_id ? data.local_id+' '+data.local_ip : ''
-    const list = document.getElementById('peerList')
-    const nodes = data.peers.map(p => ({label: 'Peer ' + p.no, id: p.id, ip: p.ip, no: p.no, canSwitch: true, active: p.no === data.peerno}))
-    if (data.local_id) nodes.push({label: 'Self', id: data.local_id, ip: data.local_ip, no: -1, canSwitch: false, active: false})
-    list.innerHTML = nodes.map(nodeRow).join('')
-  } catch(e) {
-    document.getElementById('peerList').innerHTML = '<div style="color:#c55">failed to load</div>'
-  }
+function loadPeers(){
+  getJSON('/api/peer', function(data){
+    document.getElementById('currentPeer').innerHTML = 'Current: <span>' + (data.peer ? data.peer : '—') + '</span>';
+    var localTag = document.getElementById('localTag');
+    if (localTag) localTag.textContent = data.local_id ? data.local_id + ' ' + data.local_ip : '';
+    var nodes = [];
+    for (var i = 0; i < data.peers.length; i++) {
+      var p = data.peers[i];
+      nodes.push({label: 'Peer ' + p.no, id: p.id, ip: p.ip, no: p.no, canSwitch: true, active: p.no === data.peerno});
+    }
+    if (data.local_id) nodes.push({label: 'Self', id: data.local_id, ip: data.local_ip, no: -1, canSwitch: false, active: false});
+    var html = [];
+    for (var k = 0; k < nodes.length; k++) html.push(nodeRow(nodes[k]));
+    document.getElementById('peerList').innerHTML = html.join('');
+  }, function(){
+    document.getElementById('peerList').innerHTML = '<div style="color:#c55">failed to load</div>';
+  });
 }
 
-async function switchPeer(n) {
-  if (!confirm('Switch to Peer '+n+'?')) return
-  const toast = document.getElementById('errorToast')
-  toast.classList.remove('show')
-  try {
-    const r = await fetch('/api/peer', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'peerno='+n })
-    if (!r.ok) throw new Error('HTTP '+r.status)
-    await loadPeers()
-  } catch(e) {
-    toast.textContent = 'switch failed: '+e.message
-    toast.classList.add('show')
-  }
+function switchPeer(n){
+  if (!confirm('Switch to Peer ' + n + '?')) return;
+  var toast = document.getElementById('errorToast');
+  toast.classList.remove('show');
+  postForm('/api/peer', 'peerno=' + n, function(){ loadPeers(); }, function(xhr){
+    toast.textContent = 'switch failed: HTTP ' + xhr.status;
+    toast.classList.add('show');
+  });
 }
 
-let mobsubData = []
-function maskSecret(s) { if (!s) return ''; return s.length <= 6 ? '***' : s.slice(0,3)+'***'+s.slice(-3) }
-function fmtTime(t) { try { return new Date(t).toLocaleString() } catch(_) { return t } }
-function renderMobsub() {
-  const show = document.getElementById('mobsubShow').checked
-  const list = document.getElementById('mobsubList')
-  document.getElementById('mobsubCount').textContent = mobsubData.length ? mobsubData.length+' subs' : ''
+var mobsubData = [];
+function maskSecret(s) { if (!s) return ''; return s.length <= 6 ? '***' : s.slice(0,3) + '***' + s.slice(-3); }
+function fmtTime(t) { try { return new Date(t).toLocaleString(); } catch(e) { return t; } }
+function renderMobsub(){
+  var show = document.getElementById('mobsubShow').checked;
+  var list = document.getElementById('mobsubList');
+  document.getElementById('mobsubCount').textContent = mobsubData.length ? mobsubData.length + ' subs' : '';
   if (!mobsubData.length) { list.innerHTML = '<div style="color:#888">no subscriptions yet</div>'; return }
-  list.innerHTML = mobsubData.map(s => {
-    const auth = show ? s.auth : maskSecret(s.auth)
-    const ep = show ? s.endpoint : maskSecret(s.endpoint)
-    return `<div class="peer-item" style="cursor:default;align-items:flex-start"><div style="flex:1;min-width:0"><div class="peer-id">auth=${esc(auth)}</div><div style="color:#8b949e;font-size:12px;margin-top:4px">uaid: ${esc(s.uaid||'—')} · peer: ${esc(s.peer_id||'—')} · last: ${esc(fmtTime(s.last_seen))}</div><div style="color:#8b949e;font-size:12px;margin-top:2px;word-break:break-all">endpoint: ${esc(ep)}</div></div></div>`
-  }).join('')
-}
-async function loadMobsub() {
-  try {
-    const r = await fetch('/api/mobsub')
-    mobsubData = await r.json() || []
-    renderMobsub()
-  } catch(e) {
-    document.getElementById('mobsubList').innerHTML = '<div style="color:#c55">failed to load</div>'
+  var html = [];
+  for (var i = 0; i < mobsubData.length; i++) {
+    var s = mobsubData[i];
+    var auth = show ? s.auth : maskSecret(s.auth);
+    var ep = show ? s.endpoint : maskSecret(s.endpoint);
+    html.push('<div class="peer-item" style="cursor:default"><div style="min-width:0"><div class="peer-id">auth=' + esc(auth) + '</div><div style="color:#8b949e;font-size:12px;margin-top:4px">uaid: ' + esc(s.uaid || '—') + ' · peer: ' + esc(s.peer_id || '—') + ' · last: ' + esc(fmtTime(s.last_seen)) + '</div><div style="color:#8b949e;font-size:12px;margin-top:2px;word-wrap:break-word;word-break:break-all">endpoint: ' + esc(ep) + '</div></div></div>');
   }
+  list.innerHTML = html.join('');
+}
+function loadMobsub(){
+  getJSON('/api/mobsub', function(data){
+    mobsubData = data || [];
+    renderMobsub();
+  }, function(){
+    document.getElementById('mobsubList').innerHTML = '<div style="color:#c55">failed to load</div>';
+  });
 }
 
 loadProtocols()
