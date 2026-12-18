@@ -111,7 +111,10 @@ function showTab(name){
   for(var i=0;i<tabs.length;i++){var t=tabs[i];t.className=t.getAttribute('data-tab')===name?'tab active':'tab';}
   var panes=['device','comm','media','network','tools','terminal'];
   for(var j=0;j<panes.length;j++){$('pane-'+panes[j]).style.display=panes[j]===name?'':'none';}
-  if(name==='terminal'&&!$('term-cwd').getAttribute('data-loaded')){loadCwd();}
+  if(name==='terminal'){
+    if(!$('term-cwd').getAttribute('data-loaded')){loadCwd();}
+    loadHistory();
+  }
   if(name==='device'){startAuto('battery',{},'out-battery');}
   else if(name==='network'){startAuto('wifi/info',{},'out-wifi');}
   else{stopAuto();}
@@ -122,7 +125,10 @@ function loadCapabilities(){
     var avail=d.available||{};
     var missing=[];
     for(var k in avail){ if(!avail[k]) missing.push(k); }
-    var txt='Termux:API 缺失: '+(missing.length?missing.join(', '):'无')+' · 终端: '+(d.terminal?'已启用':'关闭');
+    var native=d.native||{};
+    var parts=[];
+    for(var k in native){ parts.push(k+':'+native[k]); }
+    var txt='Termux:API 缺失: '+(missing.length?missing.join(', '):'无')+' · 后端: '+parts.join(' ')+' · 终端: '+(d.terminal?'已启用':'关闭');
     $('cap-hint').innerHTML=esc(txt);
   });
 }
@@ -203,6 +209,13 @@ function delRes(name){
   call('res/delete',{name:name},'out-res',renderKV);
   setTimeout(loadRes,300);
 }
+var termHistory=[], termIdx=-1, termDraft='';
+function loadHistory(){
+  call('terminal/history',{},null,function(d){
+    termHistory=(d&&d.history)?d.history:[];
+    termIdx=-1; termDraft='';
+  });
+}
 function runTerm(){
   var cmd=val('term-cmd');
   if(!cmd) return;
@@ -212,6 +225,7 @@ function runTerm(){
     if(status<200||status>=300){out.innerHTML+=esc('HTTP '+status)+'\n';return;}
     out.innerHTML+=esc('$ '+cmd+'\n'+(d&&d.output!==undefined?d.output:'')+'\n');
     out.scrollTop=out.scrollHeight;
+    termHistory.push(cmd); termIdx=-1; termDraft='';
     $('term-cmd').value='';
   });
 }
@@ -222,7 +236,23 @@ function loadCwd(){
 }
 function clearTerm(){ $('term-out').innerHTML=''; }
 loadCapabilities();
-document.getElementById('term-cmd').onkeydown=function(e){ e=e||window.event; if(e.keyCode===13){ runTerm(); return false; } };
+document.getElementById('term-cmd').onkeydown=function(e){
+  e=e||window.event;
+  if(e.keyCode===13){ runTerm(); return false; }
+  if(e.keyCode===38){ // up
+    if(!termHistory.length) return false;
+    if(termIdx===-1){ termDraft=this.value; termIdx=termHistory.length; }
+    if(termIdx>0){ termIdx--; this.value=termHistory[termIdx]; }
+    return false;
+  }
+  if(e.keyCode===40){ // down
+    if(termIdx===-1) return false;
+    termIdx++;
+    if(termIdx>=termHistory.length){ termIdx=-1; this.value=termDraft; }
+    else { this.value=termHistory[termIdx]; }
+    return false;
+  }
+};
 </script>
 </body>
 </html>

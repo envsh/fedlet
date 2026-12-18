@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,7 @@ func init() {
 		"open-url":            aryOpenURL,
 		"download":            aryDownload,
 		"capabilities":        aryCapabilities,
+		"terminal/history":    aryTerminalHistory,
 	}
 }
 
@@ -271,6 +273,7 @@ func aryTerminal(p map[string]any) (any, error) {
 	if cmd == "" {
 		return nil, errors.New("no command")
 	}
+	aryHistoryAdd(cmd)
 	cwd := aryShellCwd()
 	if m := aryCdRe.FindStringSubmatch(cmd); m != nil {
 		target := strings.Trim(strings.TrimSpace(m[1]), `"'`)
@@ -290,7 +293,8 @@ func aryTerminal(p map[string]any) (any, error) {
 		arySwapCwd(target)
 		return map[string]any{"success": true, "output": "", "cwd": target}, nil
 	}
-	out, err := runCmdsFn(30*time.Second, cwd, "/bin/sh", "-c", cmd)
+	shell, args := shellCommand(cmd)
+	out, err := runCmdsFn(30*time.Second, cwd, shell, args...)
 	res := map[string]any{"success": err == nil, "output": out, "cwd": cwd}
 	if err != nil && out == "" {
 		res["output"] = err.Error()
@@ -298,41 +302,70 @@ func aryTerminal(p map[string]any) (any, error) {
 	return res, nil
 }
 
+// aryTerminalHistory returns the shared shell history (oldest first).
+func aryTerminalHistory(p map[string]any) (any, error) {
+	return map[string]any{"success": true, "history": aryHistoryList()}, nil
+}
+
 // aryBattery reports the device battery status.
 func aryBattery(p map[string]any) (any, error) {
-	out, err := runTermux("termux-battery-status")
-	if err != nil {
-		return nil, err
+	if termuxHas("termux-battery-status") {
+		out, err := runTermux("termux-battery-status")
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(out), nil
 	}
-	return jsonResult(out), nil
+	if v, ok := aryBatteryNative(); ok {
+		return map[string]any{"success": true, "data": v}, nil
+	}
+	return nil, errNoBackend
 }
 
 // aryFingerprint triggers the biometric prompt.
 func aryFingerprint(p map[string]any) (any, error) {
-	out, err := runTermuxTimeout(30*time.Second, "termux-fingerprint")
-	if err != nil {
-		return nil, err
+	if termuxHas("termux-fingerprint") {
+		out, err := runTermuxTimeout(30*time.Second, "termux-fingerprint")
+		if err != nil {
+			return nil, err
+		}
+		var v map[string]any
+		if json.Unmarshal([]byte(out), &v) == nil {
+			result, _ := v["auth_result"].(string)
+			return map[string]any{
+				"success":         true,
+				"auth_result":     result,
+				"authenticated":   result == "AUTH_RESULT_SUCCESS",
+				"failed_attempts": v["failed_attempts"],
+				"errors":          v["errors"],
+			}, nil
+		}
+		return map[string]any{"success": false, "output": out}, nil
 	}
-	var v map[string]any
-	if json.Unmarshal([]byte(out), &v) == nil {
-		result, _ := v["auth_result"].(string)
-		return map[string]any{
-			"success":         true,
-			"auth_result":     result,
-			"authenticated":   result == "AUTH_RESULT_SUCCESS",
-			"failed_attempts": v["failed_attempts"],
-			"errors":          v["errors"],
-		}, nil
+	if v, ok := aryFingerprintNative(); ok {
+		return v, nil
 	}
-	return map[string]any{"success": false, "output": out}, nil
+	return nil, errNoBackend
 }
 
 // aryBrightness sets (level 0..255) or queries the screen brightness.
 func aryBrightness(p map[string]any) (any, error) {
+	set := false
+	level := 0
 	if v, ok := p["level"]; ok && v != nil {
-		level := aryClamp(aryInt(p, "level", 0), 0, 255)
-		_, err := runTermux("termux-brightness", strconv.Itoa(level))
-		return map[string]any{"success": err == nil, "level": level, "output": errStr(err)}, nil
+		set = true
+		level = aryClamp(aryInt(p, "level", 0), 0, 255)
+	}
+	if termuxHas("termux-brightness") {
+		if set {
+			_, err := runTermux("termux-brightness", strconv.Itoa(level))
+			return map[string]any{"success": err == nil, "level": level, "output": errStr(err)}, nil
+		}
+	} else if v, ok := aryBrightnessNative(set, level); ok {
+		return v, nil
+	}
+	if set {
+		return nil, errNoBackend
 	}
 	out, err := runCmdsFn(termuxCmdTimeout, "", "settings", "get", "system", "screen_brightness")
 	if err != nil {
@@ -402,11 +435,19 @@ func aryCameraPhoto(p map[string]any) (any, error) {
 		return nil, err
 	}
 	name := aryNextResName("photo", ".jpg")
-	out, err := runTermuxTimeout(20*time.Second, "termux-camera-photo", "-c", strconv.Itoa(cam), aryResPath(name))
-	if err != nil {
-		return map[string]any{"success": false, "output": strings.TrimSpace(out + " " + errStr(err))}, nil
+	if termuxHas("termux-camera-photo") {
+		out, err := runTermuxTimeout(20*time.Second, "termux-camera-photo", "-c", strconv.Itoa(cam), aryResPath(name))
+		if err != nil {
+			return map[string]any{"success": false, "output": strings.TrimSpace(out + " " + errStr(err))}, nil
+		}
+		return map[string]any{"success": true, "file": name}, nil
 	}
-	return map[string]any{"success": true, "file": name}, nil
+	if out, ok := aryCameraNative(cam, aryResPath(name)); ok {
+		return map[string]any{"success": true, "file": name, "output": out}, nil
+	} else if out != "" {
+		return map[string]any{"success": false, "output": out}, nil
+	}
+	return nil, errNoBackend
 }
 
 // aryLocation reads the GPS location.
@@ -418,22 +459,81 @@ func aryLocation(p map[string]any) (any, error) {
 	return jsonResult(out), nil
 }
 
-// aryClipboardGet reads the clipboard.
+// aryClipboardGet reads the clipboard (Termux, then the desktop tools).
 func aryClipboardGet(p map[string]any) (any, error) {
-	out, err := runTermux("termux-clipboard-get")
-	if err != nil {
-		return nil, err
+	if termuxHas("termux-clipboard-get") {
+		out, err := runTermux("termux-clipboard-get")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"success": true, "content": out}, nil
 	}
-	return map[string]any{"success": true, "content": out}, nil
+	switch runtime.GOOS {
+	case "darwin":
+		if hasBin("pbpaste") {
+			if out, err := runNative("pbpaste"); err == nil {
+				return map[string]any{"success": true, "content": out}, nil
+			}
+		}
+	case "windows":
+		if hasBin("powershell") {
+			if out, err := runNative("powershell", "-NoProfile", "-Command", "Get-Clipboard"); err == nil {
+				return map[string]any{"success": true, "content": out}, nil
+			}
+		}
+	default:
+		if bin := firstBin("wl-paste"); bin != "" {
+			if out, err := runNative(bin); err == nil {
+				return map[string]any{"success": true, "content": out}, nil
+			}
+		}
+		if bin := firstBin("xclip"); bin != "" {
+			if out, err := runNative(bin, "-selection", "clipboard", "-o"); err == nil {
+				return map[string]any{"success": true, "content": out}, nil
+			}
+		}
+		if bin := firstBin("xsel"); bin != "" {
+			if out, err := runNative(bin, "--clipboard", "--output"); err == nil {
+				return map[string]any{"success": true, "content": out}, nil
+			}
+		}
+	}
+	return nil, errNoBackend
 }
 
-// aryClipboardSet writes the clipboard via stdin ($1 keeps the text unquoted).
+// aryClipboardSet writes the clipboard (Termux, then the desktop tools).
 func aryClipboardSet(p map[string]any) (any, error) {
 	text := aryClean(aryStr(p, "text"), 4096)
-	if !termuxHas("termux-clipboard-set") {
-		return nil, errors.New("termux-clipboard-set not installed (Termux:API)")
+	if termuxHas("termux-clipboard-set") {
+		_, err := runCmdsFn(termuxCmdTimeout, "", "/bin/sh", "-c", `printf '%s' "$1" | termux-clipboard-set`, "sh", text)
+		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
 	}
-	_, err := runCmdsFn(termuxCmdTimeout, "", "/bin/sh", "-c", `printf '%s' "$1" | termux-clipboard-set`, "sh", text)
+	var name string
+	var args []string
+	switch runtime.GOOS {
+	case "darwin":
+		name = "pbcopy"
+	case "windows":
+		name, args = "powershell", []string{"-NoProfile", "-Command", "$input | Set-Clipboard"}
+	default:
+		if name = firstBin("wl-copy"); name == "" {
+			if name = firstBin("xclip"); name != "" {
+				args = []string{"-selection", "clipboard"}
+			} else if name = firstBin("xsel"); name != "" {
+				args = []string{"--clipboard", "--input"}
+			}
+		}
+	}
+	if name == "" {
+		return nil, errNoBackend
+	}
+	var err error
+	if runtime.GOOS == "windows" {
+		_, err = runStdinFn(5*time.Second, text, name, args...)
+	} else {
+		// wl-copy/xclip keep owning the selection after we return.
+		err = runDetachedFn(text, name, args...)
+	}
 	return map[string]any{"success": err == nil, "output": errStr(err)}, nil
 }
 
@@ -448,11 +548,18 @@ func aryContacts(p map[string]any) (any, error) {
 
 // aryWifiInfo reports the current WiFi connection.
 func aryWifiInfo(p map[string]any) (any, error) {
-	out, err := runTermux("termux-wifi-connectioninfo")
-	if err != nil {
-		return nil, err
+	if termuxHas("termux-wifi-connectioninfo") {
+		out, err := runTermux("termux-wifi-connectioninfo")
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(out), nil
 	}
-	return jsonResult(out), nil
+	w := collectWifi()
+	if w.Source == "none" {
+		return nil, errNoBackend
+	}
+	return map[string]any{"success": true, "data": w}, nil
 }
 
 // aryWifiToggle enables or disables WiFi.
@@ -461,20 +568,32 @@ func aryWifiToggle(p map[string]any) (any, error) {
 	if s := aryStr(p, "state"); s == "true" || s == "1" || s == "on" {
 		state = "true"
 	}
-	_, err := runTermux("termux-wifi-enable", state)
-	return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	if termuxHas("termux-wifi-enable") {
+		_, err := runTermux("termux-wifi-enable", state)
+		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	}
+	if out, ok := aryWifiToggleNative(state == "true"); ok {
+		return map[string]any{"success": true, "output": out}, nil
+	}
+	return nil, errNoBackend
 }
 
 // aryWifiScan lists nearby networks from Android's scan cache.
 func aryWifiScan(p map[string]any) (any, error) {
-	out, err := runTermux("termux-wifi-scaninfo")
-	if err != nil {
-		return nil, err
+	if termuxHas("termux-wifi-scaninfo") {
+		out, err := runTermux("termux-wifi-scaninfo")
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(out), nil
 	}
-	return jsonResult(out), nil
+	if aps, src, ok := aryWifiScanNative(); ok {
+		return map[string]any{"success": true, "data": aps, "source": src}, nil
+	}
+	return nil, errNoBackend
 }
 
-// aryNotification posts an Android notification.
+// aryNotification posts a notification (Termux, then the desktop).
 func aryNotification(p map[string]any) (any, error) {
 	title := aryClean(aryStr(p, "title"), 100)
 	if title == "" {
@@ -482,12 +601,22 @@ func aryNotification(p map[string]any) (any, error) {
 	}
 	content := aryClean(aryStr(p, "content"), 300)
 	id := aryClamp(aryInt(p, "id", 42), 1, 9999)
-	_, err := runTermux("termux-notification", "-t", title, "-c", content, "-i", strconv.Itoa(id))
-	return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	if termuxHas("termux-notification") {
+		_, err := runTermux("termux-notification", "-t", title, "-c", content, "-i", strconv.Itoa(id))
+		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	}
+	if ok, out := aryNotify(title, content, ""); ok {
+		return map[string]any{"success": true, "output": out}, nil
+	}
+	return nil, errNoBackend
 }
 
-// aryNotificationRemove removes a posted notification.
+// aryNotificationRemove removes a posted notification (Termux only: the
+// desktop notification daemons do not expose a remove command).
 func aryNotificationRemove(p map[string]any) (any, error) {
+	if !termuxHas("termux-notification-remove") {
+		return nil, errors.New("notification removal needs Termux:API")
+	}
 	id := aryClamp(aryInt(p, "id", 42), 1, 9999)
 	_, err := runTermux("termux-notification-remove", strconv.Itoa(id))
 	return map[string]any{"success": err == nil, "output": errStr(err)}, nil
@@ -515,8 +644,14 @@ func aryTTS(p map[string]any) (any, error) {
 		out, err := runCmdsFn(termuxCmdTimeout, "", bin, "-s", strconv.Itoa(words), text)
 		return map[string]any{"success": err == nil, "engine": "espeak", "output": strings.TrimSpace(out + " " + errStr(err))}, nil
 	}
-	out, err := runTermux("termux-tts-speak", "-r", strconv.FormatFloat(rate, 'f', 2, 64), text)
-	return map[string]any{"success": err == nil, "engine": "termux", "output": strings.TrimSpace(out + " " + errStr(err))}, nil
+	if termuxHas("termux-tts-speak") {
+		out, err := runTermux("termux-tts-speak", "-r", strconv.FormatFloat(rate, 'f', 2, 64), text)
+		return map[string]any{"success": err == nil, "engine": "termux", "output": strings.TrimSpace(out + " " + errStr(err))}, nil
+	}
+	if ok, out := aryTTSNative(text, rate); ok {
+		return map[string]any{"success": true, "engine": "native", "output": out}, nil
+	}
+	return nil, errNoBackend
 }
 
 // aryTTSEngines lists the available TTS engines.
@@ -536,15 +671,25 @@ func aryTTSEngines(p map[string]any) (any, error) {
 		}
 	}
 	for _, bin := range []string{"espeak-ng", "espeak"} {
-		if termuxHas(bin) {
+		if hasBin(bin) {
 			engines = append(engines, map[string]any{"id": "espeak", "label": "eSpeak (" + bin + ")", "type": "espeak"})
 			break
+		}
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if hasBin("say") {
+			engines = append(engines, map[string]any{"id": "say", "label": "macOS say", "type": "native"})
+		}
+	case "windows":
+		if hasBin("powershell") {
+			engines = append(engines, map[string]any{"id": "sapi", "label": "Windows SAPI", "type": "native"})
 		}
 	}
 	return map[string]any{"success": true, "engines": engines}, nil
 }
 
-// aryToast shows an Android toast.
+// aryToast shows a toast (Termux) or a short desktop notification.
 func aryToast(p map[string]any) (any, error) {
 	msg := aryClean(aryStr(p, "message"), 200)
 	bg := aryStr(p, "bg")
@@ -553,8 +698,21 @@ func aryToast(p map[string]any) (any, error) {
 	default:
 		bg = "gray"
 	}
-	_, err := runTermux("termux-toast", "-b", bg, msg)
-	return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	if termuxHas("termux-toast") {
+		_, err := runTermux("termux-toast", "-b", bg, msg)
+		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	}
+	urgency := "normal"
+	switch bg {
+	case "red":
+		urgency = "critical"
+	case "gray":
+		urgency = "low"
+	}
+	if ok, out := aryNotify("AryterLink", msg, urgency); ok {
+		return map[string]any{"success": true, "output": out}, nil
+	}
+	return nil, errNoBackend
 }
 
 // aryVibrate vibrates the device.
@@ -574,12 +732,21 @@ func aryAudioRecord(p map[string]any) (any, error) {
 	if err := os.MkdirAll(aryResDirFn(), 0700); err != nil {
 		return nil, err
 	}
-	name := aryNextResName("audio", ".3gp")
-	out, err := runTermuxTimeout(time.Duration(secs+10)*time.Second, "termux-record-audio", "-l", strconv.Itoa(secs), aryResPath(name))
-	if err != nil {
-		return map[string]any{"success": false, "output": strings.TrimSpace(out + " " + errStr(err))}, nil
+	if termuxHas("termux-record-audio") {
+		name := aryNextResName("audio", ".3gp")
+		out, err := runTermuxTimeout(time.Duration(secs+10)*time.Second, "termux-record-audio", "-l", strconv.Itoa(secs), aryResPath(name))
+		if err != nil {
+			return map[string]any{"success": false, "output": strings.TrimSpace(out + " " + errStr(err))}, nil
+		}
+		return map[string]any{"success": true, "file": name}, nil
 	}
-	return map[string]any{"success": true, "file": name}, nil
+	name := aryNextResName("audio", ".wav")
+	if out, ok := aryAudioNative(secs, aryResPath(name)); ok {
+		return map[string]any{"success": true, "file": name, "output": out}, nil
+	} else if out != "" {
+		return map[string]any{"success": false, "output": out}, nil
+	}
+	return nil, errNoBackend
 }
 
 // aryResList lists captured media.
@@ -601,34 +768,47 @@ func aryResDelete(p map[string]any) (any, error) {
 
 // arySensorList lists the device sensors.
 func arySensorList(p map[string]any) (any, error) {
-	out, err := runTermux("termux-sensor", "-l")
-	if err != nil {
-		return nil, err
-	}
-	var v map[string]any
-	if json.Unmarshal([]byte(out), &v) == nil {
-		if sensors, ok := v["sensors"]; ok {
-			return map[string]any{"success": true, "sensors": sensors}, nil
+	if termuxHas("termux-sensor") {
+		out, err := runTermux("termux-sensor", "-l")
+		if err != nil {
+			return nil, err
 		}
-		return map[string]any{"success": true, "sensors": v}, nil
-	}
-	var lines []string
-	for _, line := range strings.Split(out, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			lines = append(lines, line)
+		var v map[string]any
+		if json.Unmarshal([]byte(out), &v) == nil {
+			if sensors, ok := v["sensors"]; ok {
+				return map[string]any{"success": true, "sensors": sensors}, nil
+			}
+			return map[string]any{"success": true, "sensors": v}, nil
 		}
+		var lines []string
+		for _, line := range strings.Split(out, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				lines = append(lines, line)
+			}
+		}
+		return map[string]any{"success": true, "sensors": lines}, nil
 	}
-	return map[string]any{"success": true, "sensors": lines}, nil
+	if list, ok := arySensorNative(); ok {
+		return map[string]any{"success": true, "sensors": list}, nil
+	}
+	return nil, errNoBackend
 }
 
 // aryWakeLock acquires or releases the wake lock.
 func aryWakeLock(p map[string]any) (any, error) {
-	cmd := "termux-wake-unlock"
-	if aryStr(p, "action") == "lock" {
-		cmd = "termux-wake-lock"
+	lock := aryStr(p, "action") == "lock"
+	if termuxHas("termux-wake-lock") {
+		cmd := "termux-wake-unlock"
+		if lock {
+			cmd = "termux-wake-lock"
+		}
+		_, err := runTermux(cmd)
+		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
 	}
-	_, err := runTermux(cmd)
-	return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	if out, ok := aryWakeNative(lock); ok {
+		return map[string]any{"success": true, "output": out}, nil
+	}
+	return nil, errNoBackend
 }
 
 // aryOpenURL opens an http(s) URL on the device.
@@ -637,8 +817,22 @@ func aryOpenURL(p map[string]any) (any, error) {
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		return nil, errors.New("only http/https URLs allowed")
 	}
-	_, err := runTermux("termux-open-url", u)
-	return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	if termuxHas("termux-open-url") {
+		_, err := runTermux("termux-open-url", u)
+		return map[string]any{"success": err == nil, "output": errStr(err)}, nil
+	}
+	var name string
+	var args []string
+	switch runtime.GOOS {
+	case "darwin":
+		name, args = "open", []string{u}
+	case "windows":
+		name, args = "cmd", []string{"/c", "start", "", u}
+	default:
+		name, args = "xdg-open", []string{u}
+	}
+	out, err := runNative(name, args...)
+	return map[string]any{"success": err == nil, "output": strings.TrimSpace(out + " " + errStr(err))}, nil
 }
 
 // aryDownloadDir is where wget downloads land (kept apart from media).
@@ -660,9 +854,27 @@ func aryDownload(p map[string]any) (any, error) {
 		out, err := runCmdsFn(60*time.Second, "", "wget", "-q", "-P", dir, u)
 		return map[string]any{"success": err == nil, "output": strings.TrimSpace(out + " " + errStr(err)), "dir": dir}, nil
 	}
+	if !termuxHas("termux-download") {
+		dir := aryDownloadDir()
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
+		if hasBin("curl") {
+			out, err := runCmdsFn(60*time.Second, dir, "curl", "-fsSLO", u)
+			return map[string]any{"success": err == nil, "output": strings.TrimSpace(out + " " + errStr(err)), "dir": dir}, nil
+		}
+		if hasBin("wget") {
+			out, err := runCmdsFn(60*time.Second, "", "wget", "-q", "-P", dir, u)
+			return map[string]any{"success": err == nil, "output": strings.TrimSpace(out + " " + errStr(err)), "dir": dir}, nil
+		}
+		return nil, errNoBackend
+	}
 	out, err := runTermuxTimeout(30*time.Second, "termux-download", u)
 	return cmdResult(out, err), nil
 }
+
+// ---- terminal history ----
+// (the ring lives in aryterlinkexec.go; the action above exposes it)
 
 // aryTermuxFeatures lists the Termux:API commands the page can use.
 var aryTermuxFeatures = []string{
@@ -684,5 +896,159 @@ func aryCapabilities(p map[string]any) (any, error) {
 	for _, n := range aryTermuxFeatures {
 		avail[n] = termuxHas(n)
 	}
-	return map[string]any{"success": true, "available": avail, "terminal": aryTerminalOn}, nil
+	native := map[string]string{
+		"clipboard":    clipboardBackend(),
+		"notification": notifyBackend(),
+		"tts":          ttsBackend(),
+		"open-url":     openURLBackend(),
+		"battery":      batteryBackend(),
+		"wifi":         wifiBackend(),
+		"brightness":   brightnessBackend(),
+		"download":     downloadBackend(),
+	}
+	return map[string]any{"success": true, "available": avail, "native": native, "terminal": aryTerminalOn}, nil
+}
+
+// clipboardBackend names the tool that would serve clipboard actions.
+func clipboardBackend() string {
+	if termuxHas("termux-clipboard-get") {
+		return "termux"
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if hasBin("pbpaste") {
+			return "pbpaste"
+		}
+	case "windows":
+		if hasBin("powershell") {
+			return "powershell"
+		}
+	default:
+		if b := firstBin("wl-paste", "xclip", "xsel"); b != "" {
+			return b
+		}
+	}
+	return "none"
+}
+
+// notifyBackend names the tool that would serve notifications.
+func notifyBackend() string {
+	if termuxHas("termux-notification") {
+		return "termux"
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if hasBin("osascript") {
+			return "osascript"
+		}
+	case "windows":
+		if hasBin("msg") {
+			return "msg"
+		}
+	default:
+		if hasBin("notify-send") {
+			return "notify-send"
+		}
+	}
+	return "none"
+}
+
+// ttsBackend names the tool that would serve speech.
+func ttsBackend() string {
+	if termuxHas("termux-tts-speak") {
+		return "termux"
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if hasBin("say") {
+			return "say"
+		}
+	case "windows":
+		if hasBin("powershell") {
+			return "sapi"
+		}
+	}
+	if b := firstBin("espeak-ng", "espeak"); b != "" {
+		return b
+	}
+	return "none"
+}
+
+// openURLBackend names the tool that would open URLs.
+func openURLBackend() string {
+	if termuxHas("termux-open-url") {
+		return "termux"
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if hasBin("open") {
+			return "open"
+		}
+	case "windows":
+		return "cmd"
+	}
+	if hasBin("xdg-open") {
+		return "xdg-open"
+	}
+	return "none"
+}
+
+// batteryBackend names the battery source.
+func batteryBackend() string {
+	if termuxHas("termux-battery-status") {
+		return "termux"
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if hasBin("pmset") {
+			return "pmset"
+		}
+	case "windows":
+		if hasBin("powershell") {
+			return "powershell"
+		}
+	default:
+		if _, _, ok := readLinuxBattery(); ok {
+			return "sysfs"
+		}
+	}
+	return "none"
+}
+
+// wifiBackend names the WiFi info source.
+func wifiBackend() string {
+	if termuxHas("termux-wifi-connectioninfo") {
+		return "termux"
+	}
+	if w := collectWifi(); w.Source != "none" {
+		return w.Source
+	}
+	return "none"
+}
+
+// brightnessBackend names the brightness source.
+func brightnessBackend() string {
+	if termuxHas("termux-brightness") {
+		return "termux"
+	}
+	if runtime.GOOS == "linux" {
+		if hasBin("brightnessctl") {
+			return "brightnessctl"
+		}
+		if _, _, ok := readBacklight(); ok {
+			return "sysfs"
+		}
+	}
+	return "none"
+}
+
+// downloadBackend names the download source.
+func downloadBackend() string {
+	if termuxHas("termux-download") {
+		return "termux"
+	}
+	if b := firstBin("curl", "wget"); b != "" {
+		return b
+	}
+	return "none"
 }

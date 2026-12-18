@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -241,12 +243,16 @@ func TestAryCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	avail := res.(map[string]any)["available"].(map[string]bool)
+	reply := res.(map[string]any)
+	avail := reply["available"].(map[string]bool)
 	if !avail["termux-battery-status"] {
 		t.Fatal("installed command must be reported available")
 	}
 	if avail["termux-sms-send"] {
 		t.Fatal("missing command must be reported unavailable")
+	}
+	if reply["native"] == nil {
+		t.Fatal("native backend map missing")
 	}
 }
 
@@ -279,6 +285,200 @@ func TestAryTerminalCdPrev(t *testing.T) {
 	}
 	if got := aryShellCwd(); got != first {
 		t.Fatalf("cd - = %q, want %q", got, first)
+	}
+}
+
+func TestAryHistoryRing(t *testing.T) {
+	aryHistoryMu.Lock()
+	old := append([]string(nil), aryHistory...)
+	aryHistory = nil
+	aryHistoryMu.Unlock()
+	defer func() {
+		aryHistoryMu.Lock()
+		aryHistory = old
+		aryHistoryMu.Unlock()
+	}()
+
+	aryHistoryAdd("a")
+	aryHistoryAdd("a") // consecutive duplicate dropped
+	aryHistoryAdd("b")
+	if got := aryHistoryList(); strings.Join(got, ",") != "a,b" {
+		t.Fatalf("history = %v", got)
+	}
+	for i := 0; i < aryHistoryMax+5; i++ {
+		aryHistoryAdd("c" + strconv.Itoa(i))
+	}
+	if n := len(aryHistoryList()); n != aryHistoryMax {
+		t.Fatalf("history len = %d, want %d", n, aryHistoryMax)
+	}
+}
+
+func TestAryBatteryNativeLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux sysfs battery")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "BAT0"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "BAT0", "capacity"), []byte("77\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "BAT0", "status"), []byte("Charging\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := aryPowerSupplyDir
+	aryPowerSupplyDir = dir
+	defer func() { aryPowerSupplyDir = old }()
+	v, ok := aryBatteryNative()
+	if !ok || v["percentage"] != 77 || v["status"] != "Charging" {
+		t.Fatalf("battery = %v ok=%v", v, ok)
+	}
+}
+
+func TestParsePmsetBatt(t *testing.T) {
+	pct, status := parsePmsetBatt("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1234567)\t85%; discharging; 4:12 remaining present: true")
+	if pct != 85 || status != "DISCHARGING" {
+		t.Fatalf("pct=%d status=%q", pct, status)
+	}
+}
+
+func TestAryClipboardNativeGet(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux clipboard tools")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "xclip"), []byte("#!/bin/sh\necho clip-content\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	res, err := aryClipboardGet(map[string]any{})
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if got := res.(map[string]any)["content"]; got != "clip-content" {
+		t.Fatalf("content = %v", got)
+	}
+}
+
+func TestAryNotifyNative(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux notify-send")
+	}
+	dir := t.TempDir()
+	flag := filepath.Join(dir, "notify.flag")
+	if err := os.WriteFile(filepath.Join(dir, "notify-send"), []byte("#!/bin/sh\nprintf '%s' \"$*\" > "+flag+"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	ok, _ := aryNotify("title", "body", "")
+	if !ok {
+		t.Fatal("notify-send stub not used")
+	}
+	b, err := os.ReadFile(flag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "title body") {
+		t.Fatalf("notify args = %q", b)
+	}
+}
+
+func TestReadBacklight(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "intel_backlight"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "intel_backlight", "brightness"), []byte("500\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "intel_backlight", "max_brightness"), []byte("1000\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := aryBacklightDir
+	aryBacklightDir = dir
+	defer func() { aryBacklightDir = old }()
+	cur, max, ok := readBacklight()
+	if !ok || cur != 500 || max != 1000 {
+		t.Fatalf("cur=%d max=%d ok=%v", cur, max, ok)
+	}
+}
+
+func TestAryBrightnessNativeQuery(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux backlight")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "intel_backlight"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "intel_backlight", "brightness"), []byte("500\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "intel_backlight", "max_brightness"), []byte("1000\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := aryBacklightDir
+	aryBacklightDir = dir
+	defer func() { aryBacklightDir = old }()
+	t.Setenv("PATH", t.TempDir()) // no brightnessctl
+	v, ok := aryBrightnessNative(false, 0)
+	if !ok || v["level"] != 127 {
+		t.Fatalf("v=%v ok=%v", v, ok)
+	}
+}
+
+func TestArySensorNative(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux hwmon")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "hwmon0"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hwmon0", "name"), []byte("coretemp\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hwmon0", "temp1_input"), []byte("42000\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := aryHwmonDir
+	aryHwmonDir = dir
+	defer func() { aryHwmonDir = old }()
+	list, ok := arySensorNative()
+	if !ok || len(list) != 1 || list[0] != "coretemp:temp1_input" {
+		t.Fatalf("list=%v ok=%v", list, ok)
+	}
+}
+
+func TestAryDownloadNativeFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix shell stub")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	base := t.TempDir()
+	old := aryResDirFn
+	aryResDirFn = func() string { return base + "/res" }
+	defer func() { aryResDirFn = old }()
+	res, err := aryDownload(map[string]any{"url": "https://example.com/f.bin"})
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if m := res.(map[string]any); m["success"] != true {
+		t.Fatalf("res = %v", m)
+	}
+}
+
+func TestAryWakeNativeUnlock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no desktop wake lock")
+	}
+	if _, ok := aryWakeNative(false); !ok {
+		t.Fatal("unlock must be idempotent on a supported desktop")
 	}
 }
 

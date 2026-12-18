@@ -32,6 +32,17 @@ var runCmdsFn = func(timeout time.Duration, cwd string, name string, args ...str
 	return strings.TrimSpace(string(out)), err
 }
 
+// runCmdsStdin runs one command feeding stdin and returns trimmed combined
+// output (clipboard setters read stdin).
+func runCmdsStdin(timeout time.Duration, stdin string, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
 // termuxHas reports whether a Termux:API command is installed.
 func termuxHas(name string) bool {
 	_, err := exec.LookPath(name)
@@ -124,6 +135,38 @@ func aryListRes() []aryResFile {
 }
 
 // ---- shared terminal state ----
+
+// aryHistoryMax caps the shared shell history.
+const aryHistoryMax = 100
+
+var (
+	aryHistoryMu sync.Mutex
+	aryHistory   []string
+)
+
+// aryHistoryAdd appends cmd unless it repeats the newest entry.
+func aryHistoryAdd(cmd string) {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return
+	}
+	aryHistoryMu.Lock()
+	defer aryHistoryMu.Unlock()
+	if n := len(aryHistory); n > 0 && aryHistory[n-1] == cmd {
+		return
+	}
+	aryHistory = append(aryHistory, cmd)
+	if len(aryHistory) > aryHistoryMax {
+		aryHistory = aryHistory[len(aryHistory)-aryHistoryMax:]
+	}
+}
+
+// aryHistoryList returns a copy of the history (oldest first).
+func aryHistoryList() []string {
+	aryHistoryMu.Lock()
+	defer aryHistoryMu.Unlock()
+	return append([]string(nil), aryHistory...)
+}
 
 var (
 	aryCwdMu   sync.Mutex
