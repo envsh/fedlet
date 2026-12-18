@@ -4,6 +4,7 @@
     { path: '/p2pin/index',   label: 'p2put'  },
     { path: '/fedlet/config', label: 'Config' },
     { path: '/fedlet/sysinfo', label: 'Sysinfo' },
+    { path: '/fedlet/aryterlink', label: 'AryterLink' },
   ];
   var css =
     '#fedlet-nav{display:block;margin:0 0 20px}' +

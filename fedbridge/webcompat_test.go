@@ -10,11 +10,12 @@ import (
 
 func TestFedletPagePrestoCompatible(t *testing.T) {
 	pages := map[string]string{
-		"fedlet.html":    fedletHTML,
-		"fedconfig.html": fedconfigHTML,
-		"stfiledir.html": stfiledirHTML,
-		"sysinfo.html":   sysinfoHTML,
-		"nav.js":         navJS,
+		"fedlet.html":     fedletHTML,
+		"fedconfig.html":  fedconfigHTML,
+		"stfiledir.html":  stfiledirHTML,
+		"sysinfo.html":    sysinfoHTML,
+		"aryterlink.html": aryterlinkHTML,
+		"nav.js":          navJS,
 	}
 	cases := []struct {
 		re   string

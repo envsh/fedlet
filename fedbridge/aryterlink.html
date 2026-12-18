@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AryterLink - Fedlet</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
+h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
+h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:10px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
+.tabs{display:block;margin-bottom:20px}
+.tab{display:inline-block;margin-right:4px;margin-bottom:4px;padding:8px 16px;background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;cursor:pointer;font-size:13px}
+.tab:hover{background:#30363d}
+.tab.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
+input,select,textarea{padding:6px 8px;margin:4px 6px 4px 0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px}
+input[type=checkbox]{width:auto}
+button{padding:6px 14px;margin:4px 6px 4px 0;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer;font-size:13px}
+button:hover{background:#388bfd}
+button.gray{background:#21262d;border:1px solid #30363d;color:#c9d1d9}
+button.red{background:#da3633}
+pre{white-space:pre-wrap;word-wrap:break-word;word-break:break-all;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;margin-top:8px;max-height:320px;overflow:auto;font-size:12px}
+table.kv{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}
+table.kv th{text-align:left;padding:2px 10px 2px 0;color:#8b949e;font-weight:400;white-space:nowrap;vertical-align:top}
+table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',monospace;word-wrap:break-word;word-break:break-all}
+.hint{color:#8b949e;font-size:12px}
+.row{margin:4px 0}
+.term-out{min-height:160px;max-height:420px}
+</style>
+</head>
+<body>
+<h1>AryterLink</h1>
+<div id="fedlet-nav"></div>
+<script src="/fedlet/nav.js" defer></script>
+
+<div class="tabs">
+  <div class="tab active" data-tab="device" onclick="showTab('device')">设备</div>
+  <div class="tab" data-tab="comm" onclick="showTab('comm')">通信</div>
+  <div class="tab" data-tab="media" onclick="showTab('media')">媒体</div>
+  <div class="tab" data-tab="network" onclick="showTab('network')">网络</div>
+  <div class="tab" data-tab="tools" onclick="showTab('tools')">工具</div>
+  <div class="tab" data-tab="terminal" onclick="showTab('terminal')">终端</div>
+</div>
+
+<div id="pane-device">
+  <div class="card"><h2>电池</h2><button onclick="call('battery',{},'out-battery',renderKV)">读取</button><pre id="out-battery"></pre></div>
+  <div class="card"><h2>指纹认证</h2><button onclick="call('fingerprint',{},'out-finger',renderKV)">验证</button><pre id="out-finger"></pre></div>
+  <div class="card"><h2>亮度 (0-255)</h2><input id="bright-level" type="text" size="6"><button onclick="call('brightness',{level:num('bright-level')},'out-bright',renderKV)">设置</button><button class="gray" onclick="call('brightness',{},'out-bright',renderKV)">查询</button><pre id="out-bright"></pre></div>
+  <div class="card"><h2>手电筒</h2><button onclick="call('torch',{state:'on'},'out-torch',renderKV)">开</button><button class="gray" onclick="call('torch',{state:'off'},'out-torch',renderKV)">关</button><pre id="out-torch"></pre></div>
+  <div class="card"><h2>震动</h2><input id="vib-ms" type="text" size="6" value="1000"><label class="hint"><input id="vib-force" type="checkbox" checked> force</label><button onclick="call('vibrate',{ms:num('vib-ms'),force:$('vib-force').checked},'out-vib',renderKV)">震动</button><pre id="out-vib"></pre></div>
+  <div class="card"><h2>传感器</h2><button onclick="call('sensor/list',{},'out-sensor',renderKV)">列表</button><pre id="out-sensor"></pre></div>
+  <div class="card"><h2>唤醒锁</h2><button onclick="call('wakelock',{action:'lock'},'out-wake',renderKV)">Lock</button><button class="gray" onclick="call('wakelock',{action:'unlock'},'out-wake',renderKV)">Unlock</button><pre id="out-wake"></pre></div>
+</div>
+
+<div id="pane-comm" style="display:none">
+  <div class="card"><h2>短信列表</h2><input id="sms-limit" type="text" size="4" value="20"><button onclick="call('sms/list',{limit:num('sms-limit')},'out-sms',renderKV)">读取</button><pre id="out-sms"></pre></div>
+  <div class="card"><h2>发送短信</h2><input id="sms-number" type="text" placeholder="号码" size="16"><input id="sms-text" type="text" placeholder="内容" size="30"><button onclick="call('sms/send',{number:val('sms-number'),message:val('sms-text')},'out-smssend',renderKV)">发送</button><pre id="out-smssend"></pre></div>
+  <div class="card"><h2>通话记录</h2><button onclick="call('call-log',{},'out-calllog',renderKV)">读取</button><pre id="out-calllog"></pre></div>
+  <div class="card"><h2>拨号</h2><input id="call-number" type="text" placeholder="号码" size="16"><button onclick="call('call',{number:val('call-number')},'out-call',renderKV)">拨打</button><pre id="out-call"></pre></div>
+  <div class="card"><h2>联系人</h2><button onclick="call('contacts',{},'out-contacts',renderKV)">读取</button><pre id="out-contacts"></pre></div>
+</div>
+
+<div id="pane-media" style="display:none">
+  <div class="card"><h2>拍照</h2><select id="cam-id"><option value="0">后置</option><option value="1">前置</option></select><button onclick="call('camera/photo',{camera:num('cam-id')},'out-cam',renderKV)">拍摄</button><pre id="out-cam"></pre></div>
+  <div class="card"><h2>录音</h2><input id="rec-secs" type="text" size="4" value="5"><button onclick="call('audio/record',{seconds:num('rec-secs')},'out-rec',renderKV)">录制</button><pre id="out-rec"></pre></div>
+  <div class="card"><h2>已采集文件</h2><button onclick="loadRes()">刷新</button><div id="res-list" class="hint">未加载</div><pre id="out-res"></pre></div>
+</div>
+
+<div id="pane-network" style="display:none">
+  <div class="card"><h2>WiFi</h2><button onclick="call('wifi/info',{},'out-wifi',renderKV)">信息</button><button class="gray" onclick="call('wifi/scan',{},'out-wifi',renderKV)">扫描</button><button onclick="call('wifi/toggle',{state:'true'},'out-wifi',renderKV)">开</button><button class="gray" onclick="call('wifi/toggle',{state:'false'},'out-wifi',renderKV)">关</button><pre id="out-wifi"></pre></div>
+  <div class="card"><h2>定位</h2><button onclick="call('location',{},'out-loc',renderKV)">获取</button><pre id="out-loc"></pre></div>
+  <div class="card"><h2>打开 URL</h2><input id="open-url" type="text" size="40" placeholder="https://..."><button onclick="call('open-url',{url:val('open-url')},'out-open',renderKV)">打开</button><pre id="out-open"></pre></div>
+  <div class="card"><h2>下载</h2><input id="dl-url" type="text" size="40" placeholder="https://..."><select id="dl-method"><option value="termux">termux-download</option><option value="wget">wget</option></select><button onclick="call('download',{url:val('dl-url'),method:val('dl-method')},'out-dl',renderKV)">下载</button><pre id="out-dl"></pre></div>
+</div>
+
+<div id="pane-tools" style="display:none">
+  <div class="card"><h2>剪贴板</h2><button onclick="call('clipboard/get',{},'out-clip',renderKV)">读取</button><input id="clip-text" type="text" size="30" placeholder="写入内容"><button onclick="call('clipboard/set',{text:val('clip-text')},'out-clip',renderKV)">写入</button><pre id="out-clip"></pre></div>
+  <div class="card"><h2>通知</h2><input id="notif-title" type="text" size="16" value="AryterLink"><input id="notif-content" type="text" size="24" placeholder="内容"><input id="notif-id" type="text" size="4" value="42"><button onclick="call('notification',{title:val('notif-title'),content:val('notif-content'),id:num('notif-id')},'out-notif',renderKV)">发送</button><button class="gray" onclick="call('notification/remove',{id:num('notif-id')},'out-notif',renderKV)">移除</button><pre id="out-notif"></pre></div>
+  <div class="card"><h2>TTS</h2><input id="tts-text" type="text" size="30" placeholder="朗读内容"><input id="tts-rate" type="text" size="4" value="1.0"><select id="tts-engine"><option value="termux">termux</option><option value="espeak">espeak</option></select><button onclick="call('tts',{text:val('tts-text'),rate:val('tts-rate'),engine:val('tts-engine')},'out-tts',renderKV)">朗读</button><button class="gray" onclick="call('tts/engines',{},'out-tts',renderKV)">引擎</button><pre id="out-tts"></pre></div>
+  <div class="card"><h2>Toast</h2><input id="toast-msg" type="text" size="24"><select id="toast-bg"><option>gray</option><option>red</option><option>green</option><option>blue</option><option>black</option><option>white</option><option>yellow</option></select><button onclick="call('toast',{message:val('toast-msg'),bg:val('toast-bg')},'out-toast',renderKV)">显示</button><pre id="out-toast"></pre></div>
+</div>
+
+<div id="pane-terminal" style="display:none">
+  <div class="card">
+    <h2>终端</h2>
+    <div class="row hint">cwd: <span id="term-cwd">-</span></div>
+    <pre id="term-out" class="term-out"></pre>
+    <div class="row"><input id="term-cmd" type="text" size="50" placeholder="命令 (支持 cd)"><button onclick="runTerm()">执行</button><button class="gray" onclick="clearTerm()">清屏</button></div>
+    <div class="hint">需要启动 fedbridge 时加 -aryterlink-terminal。</div>
+  </div>
+</div>
+
+<script>
+function $(id){return document.getElementById(id);}
+function val(id){var e=$(id);return e?e.value:'';}
+function num(id){var n=parseInt(val(id),10);return isNaN(n)?0:n;}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function showTab(name){
+  var tabs=document.querySelectorAll('.tab');
+  for(var i=0;i<tabs.length;i++){var t=tabs[i];t.className=t.getAttribute('data-tab')===name?'tab active':'tab';}
+  var panes=['device','comm','media','network','tools','terminal'];
+  for(var j=0;j<panes.length;j++){$('pane-'+panes[j]).style.display=panes[j]===name?'':'none';}
+  if(name==='terminal'&&!$('term-cwd').getAttribute('data-loaded')){loadCwd();}
+}
+function call(action,body,outId,render){
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/aryterlink/'+action,true);
+  xhr.setRequestHeader('Content-Type','application/json');
+  xhr.setRequestHeader('X-Aryterlink','1');
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    var d=null;try{d=JSON.parse(xhr.responseText);}catch(e){}
+    if(render){render(d,xhr.status);return;}
+    var out=outId?$(outId):null;
+    if(!out) return;
+    if(xhr.status<200||xhr.status>=300){out.innerHTML=esc('HTTP '+xhr.status+' '+(d?JSON.stringify(d):xhr.responseText));return;}
+    out.innerHTML=renderKV(d);
+  };
+  xhr.onerror=function(){
+    if(render){render(null,0);return;}
+    var out=outId?$(outId):null;if(out)out.innerHTML='network error';
+  };
+  xhr.send(JSON.stringify(body||{}));
+}
+function renderKV(d){
+  if(!d) return 'no response';
+  if(d.data!==undefined) return renderAny(d.data);
+  if(d.files!==undefined) return renderFiles(d.files);
+  if(d.engines!==undefined) return renderAny(d.engines);
+  if(d.sensors!==undefined) return renderAny(d.sensors);
+  if(d.output!==undefined) return esc(String(d.output));
+  return esc(JSON.stringify(d,null,2));
+}
+function renderAny(v){
+  if(v===null||v===undefined) return '-';
+  if(typeof v!=='object') return esc(String(v));
+  if(Object.prototype.toString.call(v)==='[object Array]') return renderTable(v);
+  var rows=[];
+  for(var k in v){rows.push('<tr><th>'+esc(k)+'</th><td>'+esc(typeof v[k]==='object'?JSON.stringify(v[k]):String(v[k]))+'</td></tr>');}
+  return '<table class="kv">'+rows.join('')+'</table>';
+}
+function renderTable(arr){
+  if(!arr.length) return '(empty)';
+  if(typeof arr[0]!=='object'){
+    var out='';for(var i=0;i<arr.length;i++)out+='<div>'+esc(String(arr[i]))+'</div>';return out;
+  }
+  var cols=[];for(var k in arr[0])cols.push(k);
+  var html='<table class="kv"><tr>';
+  for(var c=0;c<cols.length;c++)html+='<th>'+esc(cols[c])+'</th>';
+  html+='</tr>';
+  for(var r=0;r<arr.length;r++){
+    html+='<tr>';
+    for(var c2=0;c2<cols.length;c2++){var v=arr[r][cols[c2]];html+='<td>'+esc(typeof v==='object'?JSON.stringify(v):String(v))+'</td>';}
+    html+='</tr>';
+  }
+  return html+'</table>';
+}
+function renderFiles(files){
+  if(!files||!files.length) return 'no files';
+  var html='<table class="kv"><tr><th>name</th><th>size</th><th>type</th><th></th></tr>';
+  for(var i=0;i<files.length;i++){
+    var f=files[i];
+    html+='<tr><td><a href="/aryterlink/res/'+encodeURIComponent(f.name)+'" target="_blank">'+esc(f.name)+'</a></td><td>'+esc(String(f.size))+'</td><td>'+esc(f.type)+'</td><td><button class="red" data-name="'+esc(f.name)+'" onclick="delRes(this.getAttribute(\'data-name\'))">删除</button></td></tr>';
+  }
+  return html+'</table>';
+}
+function loadRes(){
+  call('res/list',{},'out-res',function(d,status){
+    var box=$('res-list');
+    if(status<200||status>=300){box.innerHTML='HTTP '+status;return;}
+    box.innerHTML=renderFiles(d.files||[]);
+  });
+}
+function delRes(name){
+  call('res/delete',{name:name},'out-res',renderKV);
+  setTimeout(loadRes,300);
+}
+function runTerm(){
+  var cmd=val('term-cmd');
+  if(!cmd) return;
+  call('terminal',{cmd:cmd},null,function(d,status){
+    if(d&&d.cwd){$('term-cwd').textContent=d.cwd;$('term-cwd').setAttribute('data-loaded','1');}
+    var out=$('term-out');
+    if(status<200||status>=300){out.innerHTML+=esc('HTTP '+status)+'\n';return;}
+    out.innerHTML+=esc('$ '+cmd+'\n'+(d&&d.output!==undefined?d.output:'')+'\n');
+    out.scrollTop=out.scrollHeight;
+    $('term-cmd').value='';
+  });
+}
+function loadCwd(){
+  call('terminal',{cmd:'cd .'},null,function(d){
+    if(d&&d.cwd){$('term-cwd').textContent=d.cwd;$('term-cwd').setAttribute('data-loaded','1');}
+  });
+}
+function clearTerm(){ $('term-out').innerHTML=''; }
+document.getElementById('term-cmd').onkeydown=function(e){ e=e||window.event; if(e.keyCode===13){ runTerm(); return false; } };
+</script>
+</body>
+</html>
