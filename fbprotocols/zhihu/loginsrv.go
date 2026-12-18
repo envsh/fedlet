@@ -25,12 +25,13 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/envsh/fedlet/fbprotocols/fbshared"
 )
 
 const (
@@ -596,51 +597,12 @@ func isDesktop() bool {
 	return false
 }
 
-// firefoxRunning reports whether a Firefox process is currently running.
-// Checked dynamically on each open (no cache).
-func firefoxRunning() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	for _, name := range []string{"firefox", "firefox-esr", "firefox-bin"} {
-		if err := exec.Command("pgrep", "-x", name).Run(); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-func openWithNetsurf(url string) bool {
-	for _, name := range []string{"netsurf-gtk3", "netsurf-gtk", "netsurf"} {
-		p, err := exec.LookPath(name)
-		if err != nil {
-			continue
-		}
-		if err := exec.Command(p, url).Start(); err == nil {
-			logf("zhihu: no firefox process detected; opened with %s: %s", name, url)
-			return true
-		}
-	}
-	return false
-}
-
-// openURL launches the platform URL opener (outlookgraph parity), returning
-// the Start() error so callers can print a manual fallback URL.
+// openURL launches the shared browser order (outlookgraph parity), returning
+// the opener error so callers can print a manual fallback URL.
 func openURL(url string) error {
-	switch runtime.GOOS {
-	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
-	case "darwin":
-		return exec.Command("open", url).Start()
-	default:
-		if !firefoxRunning() {
-			if openWithNetsurf(url) {
-				return nil
-			}
-			logf("zhihu: no firefox process detected; netsurf not available, falling back to xdg-open")
-		}
-		return exec.Command("xdg-open", url).Start()
-	}
+	return fbshared.OpenBrowserURL(url, func(format string, args ...any) {
+		logf("zhihu: "+format, args...)
+	})
 }
 
 // openLoginBrowserOnce opens the login page at most once per UI lifetime. All

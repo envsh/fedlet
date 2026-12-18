@@ -15,12 +15,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/envsh/fedlet/fbprotocols/fbshared"
 )
 
 const (
@@ -106,49 +107,12 @@ func isDesktop() bool {
 	return false
 }
 
-// firefoxRunning reports whether a Firefox process is currently running.
-// Checked dynamically on each open (no cache).
-func firefoxRunning() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	for _, name := range []string{"firefox", "firefox-esr", "firefox-bin"} {
-		if err := exec.Command("pgrep", "-x", name).Run(); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-func openWithNetsurf(u string) bool {
-	for _, name := range []string{"netsurf-gtk3", "netsurf-gtk", "netsurf"} {
-		p, err := exec.LookPath(name)
-		if err != nil {
-			continue
-		}
-		if err := exec.Command(p, u).Start(); err == nil {
-			log.Printf("outlook: no firefox process detected; opened with %s: %s", name, u)
-			return true
-		}
-	}
-	return false
-}
-
+// openURL launches the shared browser order; the error is returned so callers
+// can surface a manual fallback URL.
 func openURL(u string) error {
-	switch runtime.GOOS {
-	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
-	case "darwin":
-		return exec.Command("open", u).Start()
-	default:
-		if !firefoxRunning() {
-			if openWithNetsurf(u) {
-				return nil
-			}
-			log.Printf("outlook: no firefox process detected; netsurf not available, falling back to xdg-open")
-		}
-		return exec.Command("xdg-open", u).Start()
-	}
+	return fbshared.OpenBrowserURL(u, func(format string, args ...any) {
+		log.Printf("outlook: "+format, args...)
+	})
 }
 
 func getToken(ctx context.Context, clientID string) (string, error) {

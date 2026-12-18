@@ -33,12 +33,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/envsh/fedlet/fbprotocols/fbshared"
 )
 
 const (
@@ -659,92 +660,13 @@ var (
 	isDesktopFn = isDesktop
 )
 
-// firefoxRunning reports whether a Firefox process is currently running.
-// Checked dynamically on each open (no cache).
-func firefoxRunning() bool {
-	if runtime.GOOS != "linux" {
-		return false
-	}
-	for _, name := range []string{"firefox", "firefox-esr", "firefox-bin"} {
-		if err := exec.Command("pgrep", "-x", name).Run(); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// openURL opens url via the first working candidate: $BROWSER, the platform
-// opener (open / cmd start / xdg-open), then well-known browser names in PATH.
-// When no Firefox process is running on Linux, NetSurf is tried before the
-// platform opener / name fallbacks.
+// openURL opens url through the shared browser order: $BROWSER, the platform
+// opener when Firefox is running, a running Opera instance, NetSurf (only
+// when neither process runs), then the platform opener / well-known names.
 func openURL(url string) error {
-	if b := strings.Fields(os.Getenv("BROWSER")); len(b) > 0 {
-		if err := runOpenAtom(b[0], append(b[1:], url)); err == nil {
-			return nil
-		}
-	}
-	switch runtime.GOOS {
-	case "darwin":
-		return runOpenAtom("open", []string{url})
-	case "windows":
-		return runOpenAtom("cmd", []string{"/c", "start", "", url})
-	default:
-		if !firefoxRunning() {
-			for _, name := range []string{"netsurf-gtk3", "netsurf-gtk", "netsurf"} {
-				p, perr := exec.LookPath(name)
-				if perr != nil {
-					continue
-				}
-				if err := runOpenAtom(p, []string{url}); err == nil {
-					log.Printf("bilibili: no firefox process detected; opened with %s: %s", name, url)
-					return nil
-				}
-			}
-			log.Printf("bilibili: no firefox process detected; netsurf not available, falling back")
-		}
-		if err := runOpenAtom("xdg-open", []string{url}); err == nil {
-			return nil
-		}
-	}
-	var errs []string
-	for _, name := range []string{"firefox", "firefox-esr", "chromium", "chromium-browser", "google-chrome", "microsoft-edge"} {
-		p, perr := exec.LookPath(name)
-		if perr != nil {
-			continue
-		}
-		if err := runOpenAtom(p, []string{url}); err != nil {
-			errs = append(errs, name)
-			continue
-		}
-		return nil
-	}
-	if len(errs) > 0 {
-		return fmt.Errorf("browser candidates failed: %s", strings.Join(errs, ", "))
-	}
-	return errors.New("no browser opener available")
-}
-
-// runOpenAtom starts one opener and watches it up to 2s: a quick nonzero exit
-// (the xdg-open no-handler class now surfaced instead of swallowed by Start);
-// an atom still running after the window is treated as a successful handoff.
-// The 8s context is a backstop so a wedged opener can never block us.
-func runOpenAtom(name string, args []string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case <-time.After(2 * time.Second):
-		return nil
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return fbshared.OpenBrowserURL(url, func(format string, args ...any) {
+		log.Printf("bilibili: "+format, args...)
+	})
 }
 
 // openLoginBrowser opens the login page when a desktop exists; headless or on
