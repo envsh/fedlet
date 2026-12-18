@@ -8,7 +8,7 @@
 *{margin:0;padding:0;box-sizing:border-box}
 body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
 h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
-h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:10px}
+h2{display:inline-block;vertical-align:middle;color:#58a6ff;font-size:13px;font-weight:600;margin:0 8px 6px 0}
 .card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
 .tabs{display:block;margin-bottom:20px}
 .tab{display:inline-block;margin-right:4px;margin-bottom:4px;padding:8px 16px;background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;cursor:pointer;font-size:13px}
@@ -33,7 +33,19 @@ a:hover{text-decoration:underline}
 .err{color:#f85149}
 .busy{color:#d29922}
 .row{margin:4px 0}
+.actions{display:inline-block;vertical-align:middle;margin:0}
 #pomo-time{font-size:42px;font-family:'SF Mono','Consolas',monospace;margin:10px 0}
+@media (max-width:600px){
+  body{padding:10px}
+  h1{font-size:18px;margin-bottom:12px}
+  .card{padding:12px;margin-bottom:12px}
+  .tab{padding:6px 10px;font-size:12px}
+  input,select,textarea{max-width:100%}
+  button{margin:2px 4px 2px 0}
+  table.kv th{white-space:normal;width:auto;border-right:none}
+  audio{max-width:100%}
+  pre{max-height:240px}
+}
 </style>
 </head>
 <body>
@@ -58,7 +70,7 @@ a:hover{text-decoration:underline}
 <div id="pane-files">
   <div class="card">
     <h2>文件 <span class="hint" id="files-path">/</span></h2>
-    <div class="row">
+    <div class="row actions">
       <button onclick="filesCd('..')" title="返回上一级目录">上级</button>
       <button class="gray" onclick="loadFiles()" title="刷新当前目录">刷新</button>
       <input id="files-newdir" type="text" size="16" placeholder="新目录名">
@@ -74,7 +86,7 @@ a:hover{text-decoration:underline}
 <div id="pane-media" style="display:none">
   <div class="card">
     <h2>媒体 <span class="hint" id="media-path">/</span></h2>
-    <div class="row"><button onclick="mediaCd('..')" title="返回上一级目录">上级</button><button class="gray" onclick="loadMedia()" title="刷新媒体列表">刷新</button></div>
+    <div class="row actions"><button onclick="mediaCd('..')" title="返回上一级目录">上级</button><button class="gray" onclick="loadMedia()" title="刷新媒体列表">刷新</button></div>
     <div id="media-list" class="hint">未加载</div>
     <div id="media-player"></div>
   </div>
@@ -83,7 +95,7 @@ a:hover{text-decoration:underline}
 <div id="pane-notes" style="display:none">
   <div class="card">
     <h2>笔记</h2>
-    <div class="row">
+    <div class="row actions">
       <input id="note-name" type="text" size="24" placeholder="note.md">
       <button onclick="noteOpen()" title="打开指定笔记">打开</button>
       <button onclick="noteSave()" title="保存笔记">保存</button>
@@ -99,7 +111,7 @@ a:hover{text-decoration:underline}
 <div id="pane-bookmarks" style="display:none">
   <div class="card">
     <h2>书签</h2>
-    <div class="row"><input id="bm-title" type="text" size="20" placeholder="标题"><input id="bm-url" type="text" size="34" placeholder="https://..."><button onclick="bookmarkAdd()" title="添加书签">添加</button></div>
+    <div class="row actions"><input id="bm-title" type="text" size="20" placeholder="标题"><input id="bm-url" type="text" size="34" placeholder="https://..."><button onclick="bookmarkAdd()" title="添加书签">添加</button></div>
     <div id="bookmarks-list" class="hint">未加载</div>
     <pre id="bm-msg" style="display:none"></pre>
   </div>
@@ -108,7 +120,7 @@ a:hover{text-decoration:underline}
 <div id="pane-rss" style="display:none">
   <div class="card">
     <h2>RSS</h2>
-    <div class="row"><input id="rss-url" type="text" size="38" placeholder="https://example.com/feed.xml"><button onclick="rssAdd()" title="订阅 RSS/Atom">订阅</button><button class="gray" onclick="rssFetch()" title="刷新所有订阅">刷新</button></div>
+    <div class="row actions"><input id="rss-url" type="text" size="38" placeholder="https://example.com/feed.xml"><button onclick="rssAdd()" title="订阅 RSS/Atom">订阅</button><button class="gray" onclick="rssFetch()" title="刷新所有订阅">刷新</button></div>
     <div id="rss-feeds" class="hint">未加载</div>
     <div id="rss-items" class="hint"></div>
   </div>

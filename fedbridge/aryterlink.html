@@ -8,7 +8,7 @@
 *{margin:0;padding:0;box-sizing:border-box}
 body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
 h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
-h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:10px}
+h2{display:inline-block;vertical-align:middle;color:#58a6ff;font-size:13px;font-weight:600;margin:0 8px 6px 0}
 .card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
 .tabs{display:block;margin-bottom:20px}
 .tab{display:inline-block;margin-right:4px;margin-bottom:4px;padding:8px 16px;background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;cursor:pointer;font-size:13px}
@@ -16,7 +16,7 @@ h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:10px}
 .tab.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
 input,select,textarea{padding:6px 8px;margin:4px 6px 4px 0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px}
 input[type=checkbox]{width:auto}
-button{padding:6px 14px;margin:4px 6px 4px 0;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer;font-size:13px}
+button{padding:6px 14px;margin:4px 6px 4px 0;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer;font-size:13px;vertical-align:middle}
 button:hover{background:#388bfd}
 button.gray{background:#21262d;border:1px solid #30363d;color:#c9d1d9}
 button.red{background:#da3633}
@@ -29,6 +29,17 @@ table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',mon
 .row{margin:4px 0}
 .term-out{min-height:160px;max-height:420px}
 .thumb{max-width:120px;max-height:80px;border:1px solid #30363d;vertical-align:middle;margin-right:6px}
+@media (max-width:600px){
+  body{padding:10px}
+  h1{font-size:18px;margin-bottom:12px}
+  .card{padding:12px;margin-bottom:12px}
+  .tab{padding:6px 10px;font-size:12px}
+  input,select,textarea{max-width:100%}
+  button{margin:2px 4px 2px 0}
+  table.kv th{white-space:normal;width:auto;border-right:none}
+  audio{max-width:100%}
+  pre{max-height:240px}
+}
 </style>
 </head>
 <body>
