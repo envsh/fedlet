@@ -95,6 +95,9 @@ func TestPlainUpload(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "sub", "hello.txt")); err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(w.Body.String(), `"files"`) {
+		t.Fatalf("upload reply = %s, want the saved names", w.Body.String())
+	}
 }
 
 func TestPlainMediaWhitelist(t *testing.T) {

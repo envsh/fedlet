@@ -25,6 +25,7 @@ table.kv{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px}
 table.kv th{text-align:left;padding:2px 10px 2px 0;color:#8b949e;font-weight:400;white-space:nowrap;vertical-align:top}
 table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',monospace;word-wrap:break-word;word-break:break-all}
 .hint{color:#8b949e;font-size:12px}
+.err{color:#f85149}
 .row{margin:4px 0}
 .term-out{min-height:160px;max-height:420px}
 .thumb{max-width:120px;max-height:80px;border:1px solid #30363d;vertical-align:middle;margin-right:6px}
@@ -47,41 +48,41 @@ table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',mon
 <div id="cap-hint" class="hint" style="margin-bottom:12px"></div>
 
 <div id="pane-device">
-  <div class="card"><h2>电池</h2><button onclick="call('battery',{},'out-battery',renderKV)">读取</button><pre id="out-battery"></pre></div>
-  <div class="card"><h2>指纹认证</h2><button onclick="call('fingerprint',{},'out-finger',renderKV)">验证</button><pre id="out-finger"></pre></div>
-  <div class="card"><h2>亮度 (0-255)</h2><input id="bright-level" type="text" size="6"><button onclick="call('brightness',{level:num('bright-level')},'out-bright',renderKV)">设置</button><button class="gray" onclick="call('brightness',{},'out-bright',renderKV)">查询</button><pre id="out-bright"></pre></div>
-  <div class="card"><h2>手电筒</h2><button onclick="call('torch',{state:'on'},'out-torch',renderKV)">开</button><button class="gray" onclick="call('torch',{state:'off'},'out-torch',renderKV)">关</button><pre id="out-torch"></pre></div>
-  <div class="card"><h2>震动</h2><input id="vib-ms" type="text" size="6" value="1000"><label class="hint"><input id="vib-force" type="checkbox" checked> force</label><button onclick="call('vibrate',{ms:num('vib-ms'),force:$('vib-force').checked},'out-vib',renderKV)">震动</button><pre id="out-vib"></pre></div>
-  <div class="card"><h2>传感器</h2><button onclick="call('sensor/list',{},'out-sensor',renderKV)">列表</button><pre id="out-sensor"></pre></div>
-  <div class="card"><h2>唤醒锁</h2><button onclick="call('wakelock',{action:'lock'},'out-wake',renderKV)">Lock</button><button class="gray" onclick="call('wakelock',{action:'unlock'},'out-wake',renderKV)">Unlock</button><pre id="out-wake"></pre></div>
+  <div class="card"><h2>电池</h2><button onclick="call('battery',{},'out-battery',reply)" title="读取电池状态">读取</button><pre id="out-battery"></pre></div>
+  <div class="card"><h2>指纹认证</h2><button onclick="call('fingerprint',{},'out-finger',reply)" title="调起指纹认证">验证</button><pre id="out-finger"></pre></div>
+  <div class="card"><h2>亮度 (0-255)</h2><input id="bright-level" type="text" size="6"><button onclick="call('brightness',{level:num('bright-level')},'out-bright',reply)" title="设置屏幕亮度(0-255)">设置</button><button class="gray" onclick="call('brightness',{},'out-bright',reply)" title="查询当前屏幕亮度">查询</button><pre id="out-bright"></pre></div>
+  <div class="card"><h2>手电筒</h2><button onclick="call('torch',{state:'on'},'out-torch',reply)" title="打开手电筒">开</button><button class="gray" onclick="call('torch',{state:'off'},'out-torch',reply)" title="关闭手电筒">关</button><pre id="out-torch"></pre></div>
+  <div class="card"><h2>震动</h2><input id="vib-ms" type="text" size="6" value="1000"><label class="hint"><input id="vib-force" type="checkbox" checked> force</label><button onclick="call('vibrate',{ms:num('vib-ms'),force:$('vib-force').checked},'out-vib',reply)" title="按指定时长震动">震动</button><pre id="out-vib"></pre></div>
+  <div class="card"><h2>传感器</h2><button onclick="call('sensor/list',{},'out-sensor',reply)" title="列出设备传感器">列表</button><pre id="out-sensor"></pre></div>
+  <div class="card"><h2>唤醒锁</h2><button onclick="call('wakelock',{action:'lock'},'out-wake',reply)" title="获取唤醒锁,阻止休眠">Lock</button><button class="gray" onclick="call('wakelock',{action:'unlock'},'out-wake',reply)" title="释放唤醒锁">Unlock</button><pre id="out-wake"></pre></div>
 </div>
 
 <div id="pane-comm" style="display:none">
-  <div class="card"><h2>短信列表</h2><input id="sms-limit" type="text" size="4" value="20"><button onclick="call('sms/list',{limit:num('sms-limit')},'out-sms',renderKV)">读取</button><pre id="out-sms"></pre></div>
-  <div class="card"><h2>发送短信</h2><input id="sms-number" type="text" placeholder="号码" size="16"><input id="sms-text" type="text" placeholder="内容" size="30"><button onclick="call('sms/send',{number:val('sms-number'),message:val('sms-text')},'out-smssend',renderKV)">发送</button><pre id="out-smssend"></pre></div>
-  <div class="card"><h2>通话记录</h2><button onclick="call('call-log',{},'out-calllog',renderKV)">读取</button><pre id="out-calllog"></pre></div>
-  <div class="card"><h2>拨号</h2><input id="call-number" type="text" placeholder="号码" size="16"><button onclick="call('call',{number:val('call-number')},'out-call',renderKV)">拨打</button><pre id="out-call"></pre></div>
-  <div class="card"><h2>联系人</h2><button onclick="call('contacts',{},'out-contacts',renderKV)">读取</button><pre id="out-contacts"></pre></div>
+  <div class="card"><h2>短信列表</h2><input id="sms-limit" type="text" size="4" value="20"><button onclick="call('sms/list',{limit:num('sms-limit')},'out-sms',reply)" title="读取短信列表">读取</button><pre id="out-sms"></pre></div>
+  <div class="card"><h2>发送短信</h2><input id="sms-number" type="text" placeholder="号码" size="16"><input id="sms-text" type="text" placeholder="内容" size="30"><button onclick="call('sms/send',{number:val('sms-number'),message:val('sms-text')},'out-smssend',reply)" title="发送短信">发送</button><pre id="out-smssend"></pre></div>
+  <div class="card"><h2>通话记录</h2><button onclick="call('call-log',{},'out-calllog',reply)" title="读取通话记录">读取</button><pre id="out-calllog"></pre></div>
+  <div class="card"><h2>拨号</h2><input id="call-number" type="text" placeholder="号码" size="16"><button onclick="call('call',{number:val('call-number')},'out-call',reply)" title="拨打号码">拨打</button><pre id="out-call"></pre></div>
+  <div class="card"><h2>联系人</h2><button onclick="call('contacts',{},'out-contacts',reply)" title="读取联系人">读取</button><pre id="out-contacts"></pre></div>
 </div>
 
 <div id="pane-media" style="display:none">
-  <div class="card"><h2>拍照</h2><select id="cam-id"><option value="0">后置</option><option value="1">前置</option></select><button onclick="call('camera/photo',{camera:num('cam-id')},'out-cam',renderKV)">拍摄</button><pre id="out-cam"></pre></div>
-  <div class="card"><h2>录音</h2><input id="rec-secs" type="text" size="4" value="5"><button onclick="call('audio/record',{seconds:num('rec-secs')},'out-rec',renderKV)">录制</button><pre id="out-rec"></pre></div>
-  <div class="card"><h2>已采集文件</h2><button onclick="loadRes()">刷新</button><div id="res-list" class="hint">未加载</div><pre id="out-res"></pre></div>
+  <div class="card"><h2>拍照</h2><select id="cam-id"><option value="0">后置</option><option value="1">前置</option></select><button onclick="call('camera/photo',{camera:num('cam-id')},'out-cam',reply)" title="用摄像头拍照">拍摄</button><pre id="out-cam"></pre></div>
+  <div class="card"><h2>录音</h2><input id="rec-secs" type="text" size="4" value="5"><button onclick="call('audio/record',{seconds:num('rec-secs')},'out-rec',reply)" title="录制音频到文件">录制</button><pre id="out-rec"></pre></div>
+  <div class="card"><h2>已采集文件</h2><button onclick="loadRes()" title="刷新已采集的文件">刷新</button><div id="res-list" class="hint">未加载</div><pre id="out-res"></pre></div>
 </div>
 
 <div id="pane-network" style="display:none">
-  <div class="card"><h2>WiFi</h2><button onclick="call('wifi/info',{},'out-wifi',renderKV)">信息</button><button class="gray" onclick="call('wifi/scan',{},'out-wifi',renderKV)">扫描</button><button onclick="call('wifi/toggle',{state:'true'},'out-wifi',renderKV)">开</button><button class="gray" onclick="call('wifi/toggle',{state:'false'},'out-wifi',renderKV)">关</button><pre id="out-wifi"></pre></div>
-  <div class="card"><h2>定位</h2><button onclick="call('location',{},'out-loc',renderKV)">获取</button><pre id="out-loc"></pre></div>
-  <div class="card"><h2>打开 URL</h2><input id="open-url" type="text" size="40" placeholder="https://..."><button onclick="call('open-url',{url:val('open-url')},'out-open',renderKV)">打开</button><pre id="out-open"></pre></div>
-  <div class="card"><h2>下载</h2><input id="dl-url" type="text" size="40" placeholder="https://..."><select id="dl-method"><option value="termux">termux-download</option><option value="wget">wget</option></select><button onclick="call('download',{url:val('dl-url'),method:val('dl-method')},'out-dl',renderKV)">下载</button><pre id="out-dl"></pre></div>
+  <div class="card"><h2>WiFi</h2><button onclick="call('wifi/info',{},'out-wifi',reply)" title="读取 WiFi 连接信息">信息</button><button class="gray" onclick="call('wifi/scan',{},'out-wifi',reply)" title="扫描附近 WiFi(会触发扫描)">扫描</button><button onclick="call('wifi/toggle',{state:'true'},'out-wifi',reply)" title="打开 WiFi">开</button><button class="gray" onclick="call('wifi/toggle',{state:'false'},'out-wifi',reply)" title="关闭 WiFi">关</button><pre id="out-wifi"></pre></div>
+  <div class="card"><h2>定位</h2><button onclick="call('location',{},'out-loc',reply)" title="获取当前位置">获取</button><pre id="out-loc"></pre></div>
+  <div class="card"><h2>打开 URL</h2><input id="open-url" type="text" size="40" placeholder="https://..."><button onclick="call('open-url',{url:val('open-url')},'out-open',reply)" title="在设备上打开链接">打开</button><pre id="out-open"></pre></div>
+  <div class="card"><h2>下载</h2><input id="dl-url" type="text" size="40" placeholder="https://..."><select id="dl-method"><option value="termux">termux-download</option><option value="wget">wget</option></select><button onclick="call('download',{url:val('dl-url'),method:val('dl-method')},'out-dl',reply)" title="下载链接到设备">下载</button><pre id="out-dl"></pre></div>
 </div>
 
 <div id="pane-tools" style="display:none">
-  <div class="card"><h2>剪贴板</h2><button onclick="call('clipboard/get',{},'out-clip',renderKV)">读取</button><input id="clip-text" type="text" size="30" placeholder="写入内容"><button onclick="call('clipboard/set',{text:val('clip-text')},'out-clip',renderKV)">写入</button><pre id="out-clip"></pre></div>
-  <div class="card"><h2>通知</h2><input id="notif-title" type="text" size="16" value="AryterLink"><input id="notif-content" type="text" size="24" placeholder="内容"><input id="notif-id" type="text" size="4" value="42"><button onclick="call('notification',{title:val('notif-title'),content:val('notif-content'),id:num('notif-id')},'out-notif',renderKV)">发送</button><button class="gray" onclick="call('notification/remove',{id:num('notif-id')},'out-notif',renderKV)">移除</button><pre id="out-notif"></pre></div>
-  <div class="card"><h2>TTS</h2><input id="tts-text" type="text" size="30" placeholder="朗读内容"><input id="tts-rate" type="text" size="4" value="1.0"><select id="tts-engine"><option value="termux">termux</option><option value="espeak">espeak</option></select><button onclick="call('tts',{text:val('tts-text'),rate:val('tts-rate'),engine:val('tts-engine')},'out-tts',renderKV)">朗读</button><button class="gray" onclick="call('tts/engines',{},'out-tts',renderKV)">引擎</button><pre id="out-tts"></pre></div>
-  <div class="card"><h2>Toast</h2><input id="toast-msg" type="text" size="24"><select id="toast-bg"><option>gray</option><option>red</option><option>green</option><option>blue</option><option>black</option><option>white</option><option>yellow</option></select><button onclick="call('toast',{message:val('toast-msg'),bg:val('toast-bg')},'out-toast',renderKV)">显示</button><pre id="out-toast"></pre></div>
+  <div class="card"><h2>剪贴板</h2><button onclick="call('clipboard/get',{},'out-clip',reply)" title="读取剪贴板">读取</button><input id="clip-text" type="text" size="30" placeholder="写入内容"><button onclick="call('clipboard/set',{text:val('clip-text')},'out-clip',reply)" title="写入剪贴板">写入</button><pre id="out-clip"></pre></div>
+  <div class="card"><h2>通知</h2><input id="notif-title" type="text" size="16" value="AryterLink"><input id="notif-content" type="text" size="24" placeholder="内容"><input id="notif-id" type="text" size="4" value="42"><button onclick="call('notification',{title:val('notif-title'),content:val('notif-content'),id:num('notif-id')},'out-notif',reply)" title="发送通知">发送</button><button class="gray" onclick="call('notification/remove',{id:num('notif-id')},'out-notif',reply)" title="移除该通知">移除</button><pre id="out-notif"></pre></div>
+  <div class="card"><h2>TTS</h2><input id="tts-text" type="text" size="30" placeholder="朗读内容"><input id="tts-rate" type="text" size="4" value="1.0"><select id="tts-engine"><option value="termux">termux</option><option value="espeak">espeak</option></select><button onclick="call('tts',{text:val('tts-text'),rate:val('tts-rate'),engine:val('tts-engine')},'out-tts',reply)" title="朗读文本">朗读</button><button class="gray" onclick="call('tts/engines',{},'out-tts',reply)" title="列出可用语音引擎">引擎</button><pre id="out-tts"></pre></div>
+  <div class="card"><h2>Toast</h2><input id="toast-msg" type="text" size="24"><select id="toast-bg"><option>gray</option><option>red</option><option>green</option><option>blue</option><option>black</option><option>white</option><option>yellow</option></select><button onclick="call('toast',{message:val('toast-msg'),bg:val('toast-bg')},'out-toast',reply)" title="显示 Toast">显示</button><pre id="out-toast"></pre></div>
 </div>
 
 <div id="pane-terminal" style="display:none">
@@ -89,7 +90,7 @@ table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',mon
     <h2>终端</h2>
     <div class="row hint">cwd: <span id="term-cwd">-</span></div>
     <pre id="term-out" class="term-out"></pre>
-    <div class="row"><input id="term-cmd" type="text" size="50" placeholder="命令 (支持 cd)"><button onclick="runTerm()">执行</button><button class="gray" onclick="clearTerm()">清屏</button></div>
+    <div class="row"><input id="term-cmd" type="text" size="50" placeholder="命令 (支持 cd)"><button onclick="runTerm()" title="执行命令(支持 cd)">执行</button><button class="gray" onclick="clearTerm()" title="清空终端输出">清屏</button></div>
     <div class="hint">需要启动 fedbridge 时加 -aryterlink-terminal。</div>
   </div>
 </div>
@@ -103,8 +104,8 @@ var autoTimer=null;
 function stopAuto(){ if(autoTimer){clearInterval(autoTimer);autoTimer=null;} }
 function startAuto(action,body,outId){
   stopAuto();
-  call(action,body,outId,renderKV);
-  autoTimer=setInterval(function(){call(action,body,outId,renderKV);},30000);
+  call(action,body,outId,reply);
+  autoTimer=setInterval(function(){call(action,body,outId,reply);},30000);
 }
 function showTab(name){
   var tabs=document.querySelectorAll('.tab');
@@ -152,6 +153,15 @@ function call(action,body,outId,render){
   };
   xhr.send(JSON.stringify(body||{}));
 }
+function reply(d,status){
+  if(status<200||status>=300){
+    var msg='HTTP '+status;
+    if(d) msg+=' '+(d.output||d.error||JSON.stringify(d));
+    return '<span class="err">'+esc(msg)+'</span>';
+  }
+  if(d && d.success===false){ return '<span class="err">'+esc(d.output||d.error||'failed')+'</span>'; }
+  return renderKV(d);
+}
 function renderKV(d){
   if(!d) return 'no response';
   if(d.data!==undefined) return renderAny(d.data);
@@ -194,25 +204,29 @@ function renderFiles(files){
     var preview='';
     if(f.type==='image') preview='<img class="thumb" src="'+url+'">';
     else if(f.type==='audio') preview='<audio controls src="'+url+'"></audio> ';
-    html+='<tr><td>'+preview+'<a href="'+url+'" target="_blank">'+esc(f.name)+'</a></td><td>'+esc(String(f.size))+'</td><td>'+esc(f.type)+'</td><td><button class="red" data-name="'+esc(f.name)+'" onclick="delRes(this.getAttribute(\'data-name\'))">删除</button></td></tr>';
+    html+='<tr><td>'+preview+'<a href="'+url+'" target="_blank">'+esc(f.name)+'</a></td><td>'+esc(String(f.size))+'</td><td>'+esc(f.type)+'</td><td><button class="red" data-name="'+esc(f.name)+'" onclick="delRes(this.getAttribute(\'data-name\'))" title="删除该文件">删除</button></td></tr>';
   }
   return html+'</table>';
 }
 function loadRes(){
   call('res/list',{},'out-res',function(d,status){
     var box=$('res-list');
-    if(status<200||status>=300){box.innerHTML='HTTP '+status;return;}
+    if(status<200||status>=300||!d||d.success===false){box.innerHTML=esc((d&&(d.output||d.error))||('HTTP '+status));return;}
     box.innerHTML=renderFiles(d.files||[]);
   });
 }
 function delRes(name){
-  call('res/delete',{name:name},'out-res',renderKV);
+  call('res/delete',{name:name},'out-res',reply);
   setTimeout(loadRes,300);
 }
 var termHistory=[], termIdx=-1, termDraft='';
 function loadHistory(){
-  call('terminal/history',{},null,function(d){
-    termHistory=(d&&d.history)?d.history:[];
+  call('terminal/history',{},null,function(d,status){
+    if(status<200||status>=300||!d||d.success===false){
+      $('term-out').innerHTML+=esc('history: '+((d&&(d.output||d.error))||('HTTP '+status)))+'\n';
+      return;
+    }
+    termHistory=d.history||[];
     termIdx=-1; termDraft='';
   });
 }
@@ -230,8 +244,9 @@ function runTerm(){
   });
 }
 function loadCwd(){
-  call('terminal',{cmd:'cd .'},null,function(d){
-    if(d&&d.cwd){$('term-cwd').textContent=d.cwd;$('term-cwd').setAttribute('data-loaded','1');}
+  call('terminal',{cmd:'cd .'},null,function(d,status){
+    if(status<200||status>=300||!d||d.success===false){ $('term-cwd').textContent='(unavailable)'; return; }
+    if(d.cwd){$('term-cwd').textContent=d.cwd;$('term-cwd').setAttribute('data-loaded','1');}
   });
 }
 function clearTerm(){ $('term-out').innerHTML=''; }

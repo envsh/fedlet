@@ -5,6 +5,7 @@ package main
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -41,6 +42,23 @@ func TestFedletPagePrestoCompatible(t *testing.T) {
 		for _, c := range cases {
 			if regexp.MustCompile(c.re).MatchString(page) {
 				t.Errorf("%s uses %s (%s); Opera 12.16/Presto does not support it", name, c.what, c.re)
+			}
+		}
+	}
+}
+
+// TestButtonTitles keeps every button on the interactive pages self-describing:
+// both are dense tool grids where an unlabeled button is unusable.
+func TestButtonTitles(t *testing.T) {
+	pages := map[string]string{
+		"aryterlink.html": aryterlinkHTML,
+		"plainapp.html":   plainappHTML,
+	}
+	re := regexp.MustCompile(`<button\b[^>]*>`)
+	for name, page := range pages {
+		for _, tag := range re.FindAllString(page, -1) {
+			if !strings.Contains(tag, "title=") {
+				t.Errorf("%s: button without title: %s", name, tag)
 			}
 		}
 	}

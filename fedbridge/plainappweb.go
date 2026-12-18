@@ -291,28 +291,39 @@ func plainUpload(w http.ResponseWriter, r *http.Request) {
 		plainErr(w, err.Error())
 		return
 	}
-	src, hdr, err := r.FormFile("file")
-	if err != nil {
-		plainErr(w, err.Error())
+	headers := r.MultipartForm.File["file"]
+	if len(headers) == 0 {
+		plainErr(w, "no file")
 		return
 	}
-	defer src.Close()
-	name := filepath.Base(hdr.Filename)
-	if name == "" || name == "." || name == "/" {
-		plainErr(w, "invalid filename")
-		return
+	saved := make([]string, 0, len(headers))
+	for _, hdr := range headers {
+		name := filepath.Base(hdr.Filename)
+		if name == "" || name == "." || name == "/" {
+			plainErr(w, "invalid filename")
+			return
+		}
+		src, err := hdr.Open()
+		if err != nil {
+			plainErr(w, err.Error())
+			return
+		}
+		dst, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			src.Close()
+			plainErr(w, err.Error())
+			return
+		}
+		_, cerr := io.Copy(dst, src)
+		dst.Close()
+		src.Close()
+		if cerr != nil {
+			plainErr(w, cerr.Error())
+			return
+		}
+		saved = append(saved, name)
 	}
-	dst, err := os.Create(filepath.Join(dir, name))
-	if err != nil {
-		plainErr(w, err.Error())
-		return
-	}
-	defer dst.Close()
-	if _, err := io.Copy(dst, src); err != nil {
-		plainErr(w, err.Error())
-		return
-	}
-	plainJSON(w, map[string]any{"success": true, "name": name})
+	plainJSON(w, map[string]any{"success": true, "files": saved})
 }
 
 // plainMediaExt is the stream/download extension allowlist.

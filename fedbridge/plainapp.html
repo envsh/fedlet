@@ -30,6 +30,8 @@ table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',mon
 a{color:#58a6ff;text-decoration:none}
 a:hover{text-decoration:underline}
 .hint{color:#8b949e;font-size:12px}
+.err{color:#f85149}
+.busy{color:#d29922}
 .row{margin:4px 0}
 #pomo-time{font-size:42px;font-family:'SF Mono','Consolas',monospace;margin:10px 0}
 </style>
@@ -51,16 +53,19 @@ a:hover{text-decoration:underline}
   <div class="tab" data-tab="device" onclick="showTab('device')">设备</div>
 </div>
 
+<div id="page-msg" style="margin-bottom:12px"></div>
+
 <div id="pane-files">
   <div class="card">
     <h2>文件 <span class="hint" id="files-path">/</span></h2>
     <div class="row">
-      <button onclick="filesCd('..')">上级</button>
-      <button class="gray" onclick="loadFiles()">刷新</button>
+      <button onclick="filesCd('..')" title="返回上一级目录">上级</button>
+      <button class="gray" onclick="loadFiles()" title="刷新当前目录">刷新</button>
       <input id="files-newdir" type="text" size="16" placeholder="新目录名">
-      <button onclick="filesMkdir()">新建目录</button>
-      <input id="files-upload" type="file">
-      <button onclick="filesUpload()">上传</button>
+      <button onclick="filesMkdir()" title="在当前目录新建文件夹">新建目录</button>
+      <input id="files-upload" type="file" multiple>
+      <button onclick="filesUpload()" title="上传文件到当前目录">上传</button>
+      <span id="upload-progress" class="hint"></span>
     </div>
     <div id="files-list" class="hint">未加载</div>
   </div>
@@ -69,7 +74,7 @@ a:hover{text-decoration:underline}
 <div id="pane-media" style="display:none">
   <div class="card">
     <h2>媒体 <span class="hint" id="media-path">/</span></h2>
-    <div class="row"><button onclick="mediaCd('..')">上级</button><button class="gray" onclick="loadMedia()">刷新</button></div>
+    <div class="row"><button onclick="mediaCd('..')" title="返回上一级目录">上级</button><button class="gray" onclick="loadMedia()" title="刷新媒体列表">刷新</button></div>
     <div id="media-list" class="hint">未加载</div>
     <div id="media-player"></div>
   </div>
@@ -80,10 +85,10 @@ a:hover{text-decoration:underline}
     <h2>笔记</h2>
     <div class="row">
       <input id="note-name" type="text" size="24" placeholder="note.md">
-      <button onclick="noteOpen()">打开</button>
-      <button onclick="noteSave()">保存</button>
-      <button class="red" onclick="noteDelete()">删除</button>
-      <button class="gray" onclick="noteNew()">新建</button>
+      <button onclick="noteOpen()" title="打开指定笔记">打开</button>
+      <button onclick="noteSave()" title="保存笔记">保存</button>
+      <button class="red" onclick="noteDelete()" title="删除当前笔记">删除</button>
+      <button class="gray" onclick="noteNew()" title="新建空白笔记">新建</button>
     </div>
     <div id="notes-list" class="hint"></div>
     <textarea id="note-content" rows="14"></textarea>
@@ -94,7 +99,7 @@ a:hover{text-decoration:underline}
 <div id="pane-bookmarks" style="display:none">
   <div class="card">
     <h2>书签</h2>
-    <div class="row"><input id="bm-title" type="text" size="20" placeholder="标题"><input id="bm-url" type="text" size="34" placeholder="https://..."><button onclick="bookmarkAdd()">添加</button></div>
+    <div class="row"><input id="bm-title" type="text" size="20" placeholder="标题"><input id="bm-url" type="text" size="34" placeholder="https://..."><button onclick="bookmarkAdd()" title="添加书签">添加</button></div>
     <div id="bookmarks-list" class="hint">未加载</div>
     <pre id="bm-msg" style="display:none"></pre>
   </div>
@@ -103,32 +108,32 @@ a:hover{text-decoration:underline}
 <div id="pane-rss" style="display:none">
   <div class="card">
     <h2>RSS</h2>
-    <div class="row"><input id="rss-url" type="text" size="38" placeholder="https://example.com/feed.xml"><button onclick="rssAdd()">订阅</button><button class="gray" onclick="rssFetch()">刷新</button></div>
+    <div class="row"><input id="rss-url" type="text" size="38" placeholder="https://example.com/feed.xml"><button onclick="rssAdd()" title="订阅 RSS/Atom">订阅</button><button class="gray" onclick="rssFetch()" title="刷新所有订阅">刷新</button></div>
     <div id="rss-feeds" class="hint">未加载</div>
     <div id="rss-items" class="hint"></div>
   </div>
 </div>
 
 <div id="pane-apps" style="display:none">
-  <div class="card"><h2>应用</h2><button onclick="loadApps()">刷新</button><input id="apps-filter" type="text" placeholder="过滤" oninput="renderApps()"><div id="apps-list" class="hint">未加载</div></div>
+  <div class="card"><h2>应用</h2><button onclick="loadApps()" title="读取应用列表">刷新</button><input id="apps-filter" type="text" placeholder="过滤" oninput="renderApps()"><div id="apps-list" class="hint">未加载</div></div>
 </div>
 
 <div id="pane-notifications" style="display:none">
-  <div class="card"><h2>通知</h2><button onclick="loadNotifications()">刷新</button><div id="notif-list" class="hint">未加载</div></div>
+  <div class="card"><h2>通知</h2><button onclick="loadNotifications()" title="刷新通知">刷新</button><div id="notif-list" class="hint">未加载</div></div>
 </div>
 
 <div id="pane-pomodoro" style="display:none">
   <div class="card">
     <h2>番茄钟</h2>
     <div id="pomo-time">25:00</div>
-    <button onclick="pomoStart()">开始</button>
-    <button class="gray" onclick="pomoPause()">暂停</button>
-    <button class="gray" onclick="pomoReset()">重置</button>
+    <button onclick="pomoStart()" title="开始计时">开始</button>
+    <button class="gray" onclick="pomoPause()" title="暂停计时">暂停</button>
+    <button class="gray" onclick="pomoReset()" title="重置为 25 分钟">重置</button>
   </div>
 </div>
 
 <div id="pane-device" style="display:none">
-  <div class="card"><h2>设备</h2><button onclick="loadDevice()">刷新</button><div id="device-list" class="hint">未加载</div></div>
+  <div class="card"><h2>设备</h2><button onclick="loadDevice()" title="刷新设备信息">刷新</button><div id="device-list" class="hint">未加载</div></div>
 </div>
 
 <script>
@@ -151,19 +156,39 @@ function showTab(name){
   else if(name==='device') loadDevice();
   if(name!=='notifications' && notifTimer){ clearInterval(notifTimer); notifTimer=null; }
 }
+function showMsg(html,cls){
+  var el=$('page-msg');
+  if(!el) return;
+  el.className=cls||'err';
+  el.innerHTML=html||'';
+}
 function post(action,body,ok,err){
   var xhr=new XMLHttpRequest();
+  var done=false;
   xhr.open('POST','/api/plainapp/'+action,true);
   xhr.setRequestHeader('Content-Type','application/json');
   xhr.setRequestHeader('X-Plainapp','1');
+  showMsg('请求中: '+esc(action)+' …','busy');
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
+    done=true;
     var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){}
-    if(xhr.status>=200 && xhr.status<300){ if(ok) ok(d||{}); }
-    else if(err){ err(d||{error:'HTTP '+xhr.status}); }
-    else { alert((d&&d.error)||('HTTP '+xhr.status)); }
+    if(xhr.status>=200 && xhr.status<300){
+      if(d && d.success===false){ var m=(d.error||d.output)||'failed'; showMsg(esc(action+': '+m)); if(err) err(d); return; }
+      showMsg('');
+      if(ok) ok(d||{});
+    } else {
+      var m2=(d&&(d.error||d.output))||('HTTP '+xhr.status);
+      showMsg(esc(action+': '+m2));
+      if(err) err(d||{error:m2});
+    }
   };
-  xhr.onerror=function(){ if(err) err({error:'network error'}); };
+  xhr.onerror=function(){
+    if(done) return;
+    done=true;
+    showMsg(esc(action+': network error'));
+    if(err) err({error:'network error'});
+  };
   xhr.send(JSON.stringify(body||{}));
 }
 
@@ -182,8 +207,8 @@ function loadFiles(){
       if(e.dir){ link='<a href="#" data-name="'+name+'" onclick="filesOpen(this.getAttribute(\'data-name\'));return false">'+name+'/</a>'; }
       else { link='<a href="/plainapp/dl?path='+encodeURIComponent(joinPath(d.path,e.name))+'" target="_blank">'+name+'</a>'; }
       rows.push('<tr><td>'+link+'</td><td>'+(e.dir?'':esc(String(e.size)))+'</td><td>'+
-        '<button class="gray" data-name="'+name+'" onclick="filesRename(this.getAttribute(\'data-name\'))">改名</button>'+
-        '<button class="red" data-name="'+name+'" onclick="filesDelete(this.getAttribute(\'data-name\'))">删除</button></td></tr>');
+        '<button class="gray" data-name="'+name+'" onclick="filesRename(this.getAttribute(\'data-name\'))" title="重命名此项">改名</button>'+
+        '<button class="red" data-name="'+name+'" onclick="filesDelete(this.getAttribute(\'data-name\'))" title="删除此项(不可恢复)">删除</button></td></tr>');
     }
     rows.push('</table>');
     $('files-list').innerHTML=rows.join('');
@@ -205,15 +230,39 @@ function filesDelete(name){
 }
 function filesUpload(){
   var input=$('files-upload');
-  if(!input.files||!input.files.length) return;
-  if(!window.FormData){ $('files-list').innerHTML='当前浏览器不支持上传(无 FormData)'; return; }
+  if(!input.files||!input.files.length){ showMsg('请先选择文件'); return; }
+  if(!window.FormData){ showMsg('当前浏览器不支持 FormData 上传'); return; }
   var fd=new FormData();
   fd.append('path',filesPath);
-  fd.append('file',input.files[0]);
+  for(var i=0;i<input.files.length;i++){ fd.append('file',input.files[i]); }
   var xhr=new XMLHttpRequest();
+  var done=false;
   xhr.open('POST','/api/plainapp/files/upload',true);
   xhr.setRequestHeader('X-Plainapp','1');
-  xhr.onreadystatechange=function(){ if(xhr.readyState===4) loadFiles(); };
+  var prog=$('upload-progress');
+  if(xhr.upload && xhr.upload.onprogress){
+    xhr.upload.onprogress=function(e){
+      if(e.lengthComputable && prog){ prog.innerHTML='上传 '+Math.round(e.loaded*100/e.total)+'%'; }
+    };
+  }
+  showMsg('上传中…','busy');
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    done=true;
+    var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){}
+    if(prog) prog.innerHTML='';
+    if(xhr.status<200||xhr.status>=300){ showMsg(esc('上传失败: HTTP '+xhr.status+' '+((d&&(d.error||d.output))||''))); return; }
+    if(d&&d.success===false){ showMsg(esc('上传失败: '+(d.error||d.output||''))); return; }
+    showMsg('');
+    input.value='';
+    loadFiles();
+  };
+  xhr.onerror=function(){
+    if(done) return;
+    done=true;
+    if(prog) prog.innerHTML='';
+    showMsg('上传失败: 网络错误');
+  };
   xhr.send(fd);
 }
 
@@ -233,7 +282,7 @@ function loadMedia(){
       var name=esc(e.name);
       if(e.dir){ rows.push('<tr><td><a href="#" data-name="'+name+'" onclick="mediaOpen(this.getAttribute(\'data-name\'));return false">'+name+'/</a></td><td></td><td></td></tr>'); }
       else if(isMedia(e.name)){
-        rows.push('<tr><td>'+name+'</td><td>'+esc(String(e.size))+'</td><td><button class="gray" data-name="'+name+'" onclick="mediaPlay(this.getAttribute(\'data-name\'))">播放</button></td></tr>');
+        rows.push('<tr><td>'+name+'</td><td>'+esc(String(e.size))+'</td><td><button class="gray" data-name="'+name+'" onclick="mediaPlay(this.getAttribute(\'data-name\'))" title="在浏览器中播放">播放</button></td></tr>');
       }
     }
     rows.push('</table>');
@@ -288,7 +337,7 @@ function loadBookmarks(){
     for(var i=0;i<list.length;i++){
       var b=list[i];
       rows.push('<tr><td>'+esc(b.title)+'</td><td><a href="'+esc(b.url)+'" target="_blank">'+esc(b.url)+'</a></td>'+
-        '<td><button class="red" data-id="'+esc(b.id)+'" onclick="bookmarkDelete(this.getAttribute(\'data-id\'))">删除</button></td></tr>');
+        '<td><button class="red" data-id="'+esc(b.id)+'" onclick="bookmarkDelete(this.getAttribute(\'data-id\'))" title="删除书签">删除</button></td></tr>');
     }
     rows.push('</table>');
     $('bookmarks-list').innerHTML=rows.join('');
@@ -334,8 +383,9 @@ function loadDevice(){
   xhr.open('GET','/api/sysinfo',true);
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
+    if(xhr.status<200||xhr.status>=300){ $('device-list').innerHTML=esc('HTTP '+xhr.status); return; }
     var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){}
-    $('device-list').innerHTML=d?renderAny(d):'failed';
+    $('device-list').innerHTML=d?renderAny(d):'无效响应';
   };
   xhr.send(null);
 }
@@ -347,7 +397,7 @@ function loadRss(){
     var rows=['<table class="list"><tr><th>标题</th><th>URL</th><th></th></tr>'];
     for(var i=0;i<feeds.length;i++){
       var f=feeds[i];
-      rows.push('<tr><td>'+esc(f.title||f.url)+'</td><td>'+esc(f.url)+'</td><td><button class="red" data-id="'+esc(f.id)+'" onclick="rssRemove(this.getAttribute(\'data-id\'))">移除</button></td></tr>');
+      rows.push('<tr><td>'+esc(f.title||f.url)+'</td><td>'+esc(f.url)+'</td><td><button class="red" data-id="'+esc(f.id)+'" onclick="rssRemove(this.getAttribute(\'data-id\'))" title="取消订阅">移除</button></td></tr>');
     }
     rows.push('</table>');
     $('rss-feeds').innerHTML=rows.join('');
@@ -397,6 +447,11 @@ function loadNotifications(){
     $('notif-list').innerHTML=renderAny(d.notifications||d);
   });
 }
+
+window.onerror=function(msg,url,line){
+  showMsg(esc('JS error: '+msg+' ('+(url||'')+':'+(line||'')+')'));
+  return false;
+};
 
 loadFiles();
 </script>
