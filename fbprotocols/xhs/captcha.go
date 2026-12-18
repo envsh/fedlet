@@ -178,6 +178,7 @@ func noteRisk(ch riskChallenge, cookies map[string]string) {
 	if len(cookies) > 0 {
 		body["has_session"] = cookies[xhsWebSessionName] != ""
 	}
+	recordAuthDiag(newAuthDiagEvent("risk_challenge", "", ch.status, fmt.Errorf("xhs: risk control %d (%s)", ch.status, ch.recordLog()), AuthStatus(), AuthStatus()))
 	pushError(fmt.Errorf("xhs: risk control %d (%s)", ch.status, ch.recordLog()))
 }
 

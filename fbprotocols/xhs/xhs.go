@@ -361,6 +361,7 @@ func notifyRound(state *xhsState) {
 // go through the login gateway; everything else is surfaced as a status error.
 func handleRoundErr(state *xhsState, err error) {
 	if isSessionErr(err) {
+		recordAuthDiag(newAuthDiagEvent("feed_session_err", "", 0, err, AuthStatus(), AuthStatus()))
 		logPrefix("session lost, feeds paused pending re-login")
 		ensureSession(time.Now(), false)
 		return
@@ -450,6 +451,7 @@ func scheduleLogin(now time.Time, force bool) {
 	reLogin.nextAt = now.Add(reLoginCooldown)
 	reLoginMu.Unlock()
 
+	recordAuthDiag(newAuthDiagEvent("login_ui_opened", "", 0, nil, AuthStatus(), AuthStatus()))
 	url, err := startLoginUIFn()
 	if err != nil {
 		logPrefix("start login UI: %v", err)

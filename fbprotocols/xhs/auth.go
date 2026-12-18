@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ErrNotLoggedIn is returned when an authenticated endpoint rejects the stored
@@ -72,6 +73,121 @@ type authFileJSON struct {
 	User        string            `json:"user,omitempty"`
 	Status      string            `json:"status"`
 	LoginMethod string            `json:"login_method,omitempty"`
+}
+
+// authDiagMaxEvents caps the diagnostic ring: several days of session events
+// without unbounded growth.
+const authDiagMaxEvents = 50
+
+// authDiagEvent is one session-lifecycle observation persisted for offline
+// analysis. It never stores cookie values, tokens or phone numbers: only
+// cookie names, HTTP statuses and a short error snippet.
+type authDiagEvent struct {
+	Time           string            `json:"time"`
+	Source         string            `json:"source"`
+	Endpoint       string            `json:"endpoint,omitempty"`
+	HTTPStatus     int               `json:"http_status,omitempty"`
+	ErrClass       string            `json:"err_class,omitempty"`
+	Err            string            `json:"err,omitempty"`
+	AuthBefore     string            `json:"auth_before,omitempty"`
+	AuthAfter      string            `json:"auth_after,omitempty"`
+	SessionPresent bool              `json:"session_present"`
+	CookiesPresent []string          `json:"cookies_present,omitempty"`
+	CookieExpiry   map[string]string `json:"cookie_expiry,omitempty"`
+}
+
+// authDiagFileJSON is the on-disk shape of the diagnostic ring.
+type authDiagFileJSON struct {
+	Events []authDiagEvent `json:"events"`
+}
+
+var (
+	authDiagMu   sync.Mutex
+	authDiagRing []authDiagEvent
+	// authDiagPathFn is injectable so tests never touch the real config dir.
+	authDiagPathFn = authDiagFilePath
+)
+
+// diagCookieNames are the jar entries whose presence matters for diagnosis.
+var diagCookieNames = []string{
+	"a1", "webId", "web_session", "WebSession", "web_session_sec",
+	"websectiga", "sec_poison_id", "gid", "ets", "loadts", "acw_tc",
+}
+
+// errClass labels an error for the diagnostic ring without side effects.
+func errClass(err error, status int) string {
+	if err == nil {
+		return "ok"
+	}
+	if status == httpStatusRisk || status == 471 || status == 472 || errors.Is(err, ErrRiskControl) {
+		return "risk"
+	}
+	if errors.Is(err, ErrNotLoggedIn) || isAuthRejectedText(err) {
+		return "auth"
+	}
+	if status == 0 || status >= 500 {
+		return "transient"
+	}
+	return "other"
+}
+
+// newAuthDiagEvent builds one event; cookie names/expiry are filled in by
+// recordAuthDiag at append time.
+func newAuthDiagEvent(source, endpoint string, status int, err error, before, after string) authDiagEvent {
+	ev := authDiagEvent{Source: source, Endpoint: endpoint, HTTPStatus: status, AuthBefore: before, AuthAfter: after}
+	if err != nil {
+		ev.ErrClass = errClass(err, status)
+		ev.Err = truncate(err.Error(), 300)
+	}
+	return ev
+}
+
+// diagCookieSnapshot lists the present diagnostic cookies and the expiry
+// metadata seen in Set-Cookie headers (names only, never values). It reads the
+// shared session without creating one, so tests stay offline.
+func diagCookieSnapshot() ([]string, map[string]string) {
+	sessionMu.Lock()
+	c := session
+	sessionMu.Unlock()
+	if c == nil {
+		return nil, nil
+	}
+	c.cookies.mu.RLock()
+	defer c.cookies.mu.RUnlock()
+	present := make([]string, 0, len(diagCookieNames))
+	for _, n := range diagCookieNames {
+		if _, ok := c.cookies.m[n]; ok {
+			present = append(present, n)
+		}
+	}
+	expiry := make(map[string]string, len(c.cookies.expiry))
+	for k, v := range c.cookies.expiry {
+		expiry[k] = v
+	}
+	return present, expiry
+}
+
+// recordAuthDiag appends one event to the ring and persists it. Failures are
+// silent: diagnostics must never break the protocol.
+func recordAuthDiag(ev authDiagEvent) {
+	ev.Time = time.Now().Format(time.RFC3339)
+	ev.CookiesPresent, ev.CookieExpiry = diagCookieSnapshot()
+	for _, n := range ev.CookiesPresent {
+		if n == "web_session" || n == xhsWebSessionName {
+			ev.SessionPresent = true
+		}
+	}
+	authDiagMu.Lock()
+	if authDiagRing == nil {
+		authDiagRing = loadAuthDiag(authDiagPathFn())
+	}
+	authDiagRing = append(authDiagRing, ev)
+	if len(authDiagRing) > authDiagMaxEvents {
+		authDiagRing = authDiagRing[len(authDiagRing)-authDiagMaxEvents:]
+	}
+	events := append([]authDiagEvent(nil), authDiagRing...)
+	authDiagMu.Unlock()
+	saveAuthDiag(authDiagPathFn(), events)
 }
 
 var (
@@ -252,11 +368,20 @@ func setAuthStatusReady() {
 // rejection itself is not persisted to the auth file (a restart reloads the
 // last-known jar and re-verifies).
 func markSessionInvalid(err error) {
+	markSessionInvalidFrom(err, 0, "")
+}
+
+// markSessionInvalidFrom is markSessionInvalid with the failing endpoint and
+// HTTP status, so the diagnostic ring can tell a risk challenge from a real
+// session rejection.
+func markSessionInvalidFrom(err error, status int, endpoint string) {
+	before := AuthStatus()
 	authMu.Lock()
 	lastAuthErr = err
 	authMu.Unlock()
 	authStatusInvalid()
 	client().cookies.del(xhsWebSessionName)
+	recordAuthDiag(newAuthDiagEvent("session_invalid", endpoint, status, err, before, AuthStatus()))
 }
 
 func clearAuthErr() {
@@ -281,12 +406,14 @@ func verifySession() error {
 		if status == httpStatusRisk {
 			// A captcha challenge is not a session failure: keep the current
 			// status (the client-level risk resolver deals with the challenge).
+			recordAuthDiag(newAuthDiagEvent("verify_risk", loginStatusURL, status, err, AuthStatus(), AuthStatus()))
 			return ErrRiskControl
 		}
 		if isHttpAuthErr(err, status) {
-			markSessionInvalid(ErrNotLoggedIn)
+			markSessionInvalidFrom(ErrNotLoggedIn, status, loginStatusURL)
 			return ErrNotLoggedIn
 		}
+		recordAuthDiag(newAuthDiagEvent("verify_transient", loginStatusURL, status, err, AuthStatus(), AuthStatus()))
 		return fmt.Errorf("xhs: verify session: %w", err)
 	}
 	me := meEnvelope{}
@@ -637,6 +764,40 @@ func saveAuth() {
 	if err := os.WriteFile(p, data, 0600); err != nil {
 		log.Printf("xhs: save auth write error: %v", err)
 	}
+}
+
+// authDiagFilePath is the diagnostic ring location (same dir as the auth jar).
+func authDiagFilePath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "/tmp"
+	}
+	return filepath.Join(home, ".config", "fedlet", "xhs-auth-diag.json")
+}
+
+// loadAuthDiag reads the persisted ring (missing/broken file = empty).
+func loadAuthDiag(path string) []authDiagEvent {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var f authDiagFileJSON
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil
+	}
+	return f.Events
+}
+
+// saveAuthDiag persists the ring; errors are intentionally ignored.
+func saveAuthDiag(path string, events []authDiagEvent) {
+	data, err := json.MarshalIndent(authDiagFileJSON{Events: events}, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return
+	}
+	_ = os.WriteFile(path, data, 0600)
 }
 
 // ---- small helpers ----

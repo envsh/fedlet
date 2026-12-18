@@ -126,11 +126,14 @@ func marshalJSONScalar(s string) string {
 // cookieStore is a small mutex-guarded cookie jar shared by every request,
 // the login UI and the risk handler.
 type cookieStore struct {
-	mu sync.RWMutex
-	m  map[string]string
+	mu     sync.RWMutex
+	m      map[string]string
+	expiry map[string]string // Set-Cookie expiry metadata per name (never values)
 }
 
-func newCookieStore() *cookieStore { return &cookieStore{m: make(map[string]string)} }
+func newCookieStore() *cookieStore {
+	return &cookieStore{m: make(map[string]string), expiry: make(map[string]string)}
+}
 
 func (c *cookieStore) set(k, v string) {
 	c.mu.Lock()
@@ -195,6 +198,33 @@ func (c *cookieStore) captureCookies(h http.Header) {
 	}
 }
 
+// captureCookieMeta records per-cookie expiry metadata from Set-Cookie (name
+// and Max-Age/Expires only, never the value) for session diagnostics.
+func (c *cookieStore) captureCookieMeta(h http.Header) {
+	if h == nil {
+		return
+	}
+	resp := &http.Response{Header: h}
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.expiry == nil {
+		c.expiry = map[string]string{}
+	}
+	for _, ck := range resp.Cookies() {
+		switch {
+		case ck.MaxAge > 0:
+			c.expiry[ck.Name] = fmt.Sprintf("max-age %ds (until %s)", ck.MaxAge, now.Add(time.Duration(ck.MaxAge)*time.Second).Format(time.RFC3339))
+		case ck.MaxAge < 0:
+			c.expiry[ck.Name] = "deleted (max-age<0)"
+		case !ck.Expires.IsZero():
+			c.expiry[ck.Name] = "expires " + ck.Expires.Format(time.RFC3339)
+		default:
+			c.expiry[ck.Name] = "session cookie"
+		}
+	}
+}
+
 // load replaces the whole jar under one lock.
 func (c *cookieStore) load(m map[string]string) {
 	c.mu.Lock()
@@ -211,6 +241,7 @@ func (c *cookieStore) load(m map[string]string) {
 func (c *cookieStore) del(k string) {
 	c.mu.Lock()
 	delete(c.m, k)
+	delete(c.expiry, k)
 	c.mu.Unlock()
 }
 
@@ -482,6 +513,7 @@ func (c *xhsClient) doSigned(o signHeadersOptions) (*http.Response, []byte, *sig
 		dumpSignedResp(full, resp, data)
 	}
 	c.cookies.captureCookies(resp.Header)
+	c.cookies.captureCookieMeta(resp.Header)
 	return resp, data, h, nil
 }
 

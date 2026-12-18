@@ -13,11 +13,25 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+// TestMain keeps the diagnostic ring out of the real ~/.config/fedlet dir:
+// recordAuthDiag persists every event it sees.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "xhs-diag-test")
+	if err != nil {
+		os.Exit(m.Run())
+	}
+	authDiagPathFn = func() string { return dir + "/xhs-auth-diag.json" }
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 func jsonUnmarshalStr(s string, v any) error {
 	return json.Unmarshal([]byte(s), v)
@@ -438,6 +452,31 @@ func TestCookieStoreLoadCapture(t *testing.T) {
 	}
 }
 
+// TestCaptureCookieMetaNamesOnly pins that expiry metadata is recorded per
+// cookie name (Max-Age/Expires) and never carries the cookie value.
+func TestCaptureCookieMetaNamesOnly(t *testing.T) {
+	cs := newCookieStore()
+	h := http.Header{"Set-Cookie": []string{
+		"web_session=SECRET; Path=/; Max-Age=3600; HttpOnly",
+		"websectiga=abc; Path=/; Max-Age=86400",
+		"acw_tc=xyz; Path=/",
+	}}
+	cs.captureCookieMeta(h)
+	if got := cs.expiry["web_session"]; !strings.Contains(got, "max-age 3600s") || strings.Contains(got, "SECRET") {
+		t.Errorf("web_session expiry = %q", got)
+	}
+	if got := cs.expiry["websectiga"]; !strings.Contains(got, "max-age 86400s") {
+		t.Errorf("websectiga expiry = %q", got)
+	}
+	if got := cs.expiry["acw_tc"]; got != "session cookie" {
+		t.Errorf("acw_tc expiry = %q", got)
+	}
+	cs.del("websectiga")
+	if _, ok := cs.expiry["websectiga"]; ok {
+		t.Error("del must drop the expiry metadata too")
+	}
+}
+
 func TestNumAsIntParities(t *testing.T) {
 	if v, ok := numAsInt(float64(5)); !ok || v != 5 {
 		t.Errorf("float64: %d/%v", v, ok)
@@ -794,6 +833,57 @@ func TestVerifySessionRiskKeepsStatus(t *testing.T) {
 	}
 }
 
+// TestAuthDiagRingTrimAndNoSecrets pins the diagnostic ring: it keeps the last
+// authDiagMaxEvents entries, persists them, and never writes cookie values.
+func TestAuthDiagRingTrimAndNoSecrets(t *testing.T) {
+	oldPath, oldRing := authDiagPathFn, authDiagRing
+	t.Cleanup(func() {
+		authDiagPathFn = oldPath
+		authDiagRing = oldRing
+	})
+
+	oldSession := session
+	sessionMu.Lock()
+	if session == nil {
+		session = newXHSClient(clientOptions{})
+	}
+	s := session
+	sessionMu.Unlock()
+	s.cookies.set("web_session", "SECRETVALUE")
+	t.Cleanup(func() {
+		s.cookies.del("web_session")
+		sessionMu.Lock()
+		session = oldSession
+		sessionMu.Unlock()
+	})
+
+	path := t.TempDir() + "/diag.json"
+	authDiagPathFn = func() string { return path }
+	authDiagRing = nil
+
+	for i := 0; i < authDiagMaxEvents+5; i++ {
+		recordAuthDiag(newAuthDiagEvent(fmt.Sprintf("ev%d", i), "", 0, errors.New("boom"), "", ""))
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("diag file: %v", err)
+	}
+	if strings.Contains(string(data), "SECRETVALUE") {
+		t.Fatal("diagnostic file must never contain cookie values")
+	}
+	var f authDiagFileJSON
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatalf("diag json: %v", err)
+	}
+	if len(f.Events) != authDiagMaxEvents {
+		t.Fatalf("ring persisted %d events, want %d", len(f.Events), authDiagMaxEvents)
+	}
+	if f.Events[0].Source != "ev5" {
+		t.Errorf("oldest event = %q, want ev5 (ring must drop the oldest)", f.Events[0].Source)
+	}
+}
+
 func TestMarkSessionInvalidClearsCookie(t *testing.T) {
 	old := session
 	sessionMu.Lock()
@@ -1075,5 +1165,30 @@ func TestIsAuthRejectedTextNarrow(t *testing.T) {
 	}
 	if !isAuthRejectedText(errors.New(`xhs: http 200 {"code":-100,"msg":"未登录"}`)) {
 		t.Errorf("-100 envelope must still match")
+	}
+}
+
+// TestErrClass pins the diagnostic classification: risk challenges (461/471/
+// 472) must never be labelled as a dead session.
+func TestErrClass(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		want   string
+	}{
+		{nil, 0, "ok"},
+		{ErrNotLoggedIn, 0, "auth"},
+		{ErrRiskControl, 0, "risk"},
+		{errors.New("xhs: http 461 blocked"), 461, "risk"},
+		{errors.New("xhs: http 471"), 471, "risk"},
+		{errors.New("xhs: http 401 unauthorized"), 401, "auth"},
+		{errors.New("xhs: upstream down"), 500, "transient"},
+		{errors.New("xhs: upstream down"), 0, "transient"},
+		{errors.New("xhs: not found"), 404, "other"},
+	}
+	for _, tc := range cases {
+		if got := errClass(tc.err, tc.status); got != tc.want {
+			t.Fatalf("errClass(%v,%d)=%q want %q", tc.err, tc.status, got, tc.want)
+		}
 	}
 }
