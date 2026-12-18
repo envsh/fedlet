@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -161,6 +162,119 @@ func TestPlainBookmarks(t *testing.T) {
 	}
 	if got := plainLoadBookmarks(); len(got) != 0 {
 		t.Fatalf("after delete = %+v", got)
+	}
+}
+
+const rssFixture = `<?xml version="1.0"?><rss version="2.0"><channel><title>My Feed</title>
+<item><title>First</title><link>https://example.com/1</link><pubDate>Wed, 21 Oct 2026 07:28:00 GMT</pubDate><description>&lt;p&gt;Hello &lt;b&gt;world&lt;/b&gt;&lt;/p&gt;</description></item>
+</channel></rss>`
+
+const atomFixture = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Feed</title>
+<entry><title>Entry</title><link rel="alternate" href="https://example.com/e1"/><updated>2026-10-21T07:28:00Z</updated><summary>Sum</summary></entry></feed>`
+
+func TestParseFeedRSS(t *testing.T) {
+	items, title, err := parseFeed("https://f", []byte(rssFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title != "My Feed" || len(items) != 1 {
+		t.Fatalf("title=%q items=%d", title, len(items))
+	}
+	if items[0].Title != "First" || items[0].Link != "https://example.com/1" || items[0].PubDate == 0 {
+		t.Fatalf("item = %+v", items[0])
+	}
+	if items[0].Summary != "Hello world" {
+		t.Fatalf("summary = %q", items[0].Summary)
+	}
+}
+
+func TestParseFeedAtom(t *testing.T) {
+	items, title, err := parseFeed("https://a", []byte(atomFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title != "Atom Feed" || len(items) != 1 || items[0].Link != "https://example.com/e1" {
+		t.Fatalf("title=%q items=%+v", title, items)
+	}
+}
+
+func TestPlainFetchFeed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(rssFixture))
+	}))
+	defer srv.Close()
+	data, err := plainFetchFeed(srv.URL)
+	if err != nil || len(data) == 0 {
+		t.Fatalf("data=%d err=%v", len(data), err)
+	}
+	if _, err := plainFetchFeed("file:///etc/passwd"); err == nil {
+		t.Fatal("non-http scheme must be rejected")
+	}
+}
+
+func TestPlainRSSStore(t *testing.T) {
+	withPlainDataDir(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(rssFixture))
+	}))
+	defer srv.Close()
+	if _, err := plainRSSAdd(map[string]any{"url": srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	feeds := plainLoadFeeds()
+	if len(feeds) != 1 || feeds[0].Title != "My Feed" {
+		t.Fatalf("feeds = %+v", feeds)
+	}
+	if _, err := plainRSSRemove(map[string]any{"id": feeds[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(plainLoadFeeds()) != 0 {
+		t.Fatal("feed not removed")
+	}
+}
+
+func TestParseDesktopEntry(t *testing.T) {
+	name, exec, hidden := parseDesktopEntry("[Desktop Entry]\nName=Foo\nExec=foo --bar\nNoDisplay=true\n")
+	if name != "Foo" || exec != "foo --bar" || hidden != "true" {
+		t.Fatalf("name=%q exec=%q hidden=%q", name, exec, hidden)
+	}
+}
+
+func TestPlainAppsDesktop(t *testing.T) {
+	if runtime.GOOS == "android" || runtime.GOOS == "darwin" {
+		t.Skip("desktop app dirs")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "foo.desktop"), []byte("[Desktop Entry]\nName=Foo\nExec=foo\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	old := plainAppDirs
+	plainAppDirs = []string{dir}
+	defer func() { plainAppDirs = old }()
+	res, err := plainApps(map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apps := res.(map[string]any)["apps"].([]plainAppEntry)
+	found := false
+	for _, a := range apps {
+		if a.Name == "Foo" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("apps = %+v", apps)
+	}
+}
+
+func TestPlainNotificationsWithoutTermux(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	res, err := plainNotifications(map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.(map[string]any)["note"] == nil {
+		t.Fatal("non-Android must explain the empty list")
 	}
 }
 

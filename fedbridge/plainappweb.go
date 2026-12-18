@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,6 +147,20 @@ func handlePlainAPI(w http.ResponseWriter, r *http.Request) {
 		res, err = plainBookmarksAdd(payload)
 	case "bookmarks/delete":
 		res, err = plainBookmarksDelete(payload)
+	case "rss/list":
+		res, err = plainRSSList(payload)
+	case "rss/add":
+		res, err = plainRSSAdd(payload)
+	case "rss/remove":
+		res, err = plainRSSRemove(payload)
+	case "rss/fetch":
+		res, err = plainRSSFetch(payload)
+	case "rss/items":
+		res, err = plainRSSItemsReply(payload)
+	case "apps":
+		res, err = plainApps(payload)
+	case "notifications":
+		res, err = plainNotifications(payload)
 	default:
 		http.NotFound(w, r)
 		return
@@ -514,4 +529,121 @@ func plainBookmarksDelete(p map[string]any) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"success": true}, nil
+}
+
+// ---- apps ----
+
+// plainAppDirs are the Linux .desktop locations (a seam for tests).
+var plainAppDirs = []string{"/usr/share/applications", "/usr/local/share/applications"}
+
+// plainAppEntry is one installed application.
+type plainAppEntry struct {
+	Name   string `json:"name"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// plainApps lists installed applications: Android packages via pm, Linux
+// .desktop entries, macOS /Applications bundles.
+func plainApps(p map[string]any) (any, error) {
+	var out []plainAppEntry
+	switch runtime.GOOS {
+	case "android":
+		text, err := runCmdsFn(10*time.Second, "", "pm", "list", "packages")
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if name := strings.TrimSpace(strings.TrimPrefix(line, "package:")); name != "" {
+				out = append(out, plainAppEntry{Name: name})
+			}
+		}
+	case "darwin":
+		entries, err := os.ReadDir("/Applications")
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".app") {
+				out = append(out, plainAppEntry{Name: strings.TrimSuffix(e.Name(), ".app"), Detail: "app"})
+			}
+		}
+	default:
+		dirs := append([]string{}, plainAppDirs...)
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, filepath.Join(home, ".local", "share", "applications"))
+		}
+		for _, dir := range dirs {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasSuffix(e.Name(), ".desktop") {
+					continue
+				}
+				b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+				if err != nil {
+					continue
+				}
+				name, exec, hidden := parseDesktopEntry(string(b))
+				if name == "" || hidden == "true" {
+					continue
+				}
+				out = append(out, plainAppEntry{Name: name, Detail: exec})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return map[string]any{"success": true, "apps": out}, nil
+}
+
+// parseDesktopEntry extracts Name, Exec and NoDisplay from a .desktop file.
+func parseDesktopEntry(text string) (name, exec, hidden string) {
+	inMain := false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "[Desktop Entry]" {
+			inMain = true
+			continue
+		}
+		if strings.HasPrefix(line, "[") {
+			inMain = false
+			continue
+		}
+		if !inMain {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "Name":
+			name = v
+		case "Exec":
+			exec = v
+		case "NoDisplay":
+			hidden = v
+		}
+	}
+	return name, exec, hidden
+}
+
+// ---- notifications ----
+
+// plainNotifications mirrors phone notifications. Only Termux:API exposes a
+// list; the desktop notification daemons do not, so they answer empty.
+func plainNotifications(p map[string]any) (any, error) {
+	if termuxHas("termux-notification-list") {
+		out, err := runCmdsFn(10*time.Second, "", "termux-notification-list")
+		if err != nil {
+			return nil, err
+		}
+		var v any
+		if json.Unmarshal([]byte(out), &v) == nil {
+			return map[string]any{"success": true, "notifications": v}, nil
+		}
+		return map[string]any{"success": true, "output": out}, nil
+	}
+	return map[string]any{"success": true, "notifications": []any{}, "note": "notification list needs Termux:API (Android)"}, nil
 }

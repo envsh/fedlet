@@ -44,6 +44,9 @@ a:hover{text-decoration:underline}
   <div class="tab" data-tab="media" onclick="showTab('media')">媒体</div>
   <div class="tab" data-tab="notes" onclick="showTab('notes')">笔记</div>
   <div class="tab" data-tab="bookmarks" onclick="showTab('bookmarks')">书签</div>
+  <div class="tab" data-tab="rss" onclick="showTab('rss')">RSS</div>
+  <div class="tab" data-tab="apps" onclick="showTab('apps')">应用</div>
+  <div class="tab" data-tab="notifications" onclick="showTab('notifications')">通知</div>
   <div class="tab" data-tab="pomodoro" onclick="showTab('pomodoro')">番茄钟</div>
   <div class="tab" data-tab="device" onclick="showTab('device')">设备</div>
 </div>
@@ -97,6 +100,23 @@ a:hover{text-decoration:underline}
   </div>
 </div>
 
+<div id="pane-rss" style="display:none">
+  <div class="card">
+    <h2>RSS</h2>
+    <div class="row"><input id="rss-url" type="text" size="38" placeholder="https://example.com/feed.xml"><button onclick="rssAdd()">订阅</button><button class="gray" onclick="rssFetch()">刷新</button></div>
+    <div id="rss-feeds" class="hint">未加载</div>
+    <div id="rss-items" class="hint"></div>
+  </div>
+</div>
+
+<div id="pane-apps" style="display:none">
+  <div class="card"><h2>应用</h2><button onclick="loadApps()">刷新</button><input id="apps-filter" type="text" placeholder="过滤" oninput="renderApps()"><div id="apps-list" class="hint">未加载</div></div>
+</div>
+
+<div id="pane-notifications" style="display:none">
+  <div class="card"><h2>通知</h2><button onclick="loadNotifications()">刷新</button><div id="notif-list" class="hint">未加载</div></div>
+</div>
+
 <div id="pane-pomodoro" style="display:none">
   <div class="card">
     <h2>番茄钟</h2>
@@ -119,13 +139,17 @@ function parentPath(p){ var i=p.lastIndexOf('/'); return i<0?'':p.substring(0,i)
 function showTab(name){
   var tabs=document.querySelectorAll('.tab');
   for(var i=0;i<tabs.length;i++){var t=tabs[i];t.className=t.getAttribute('data-tab')===name?'tab active':'tab';}
-  var panes=['files','media','notes','bookmarks','pomodoro','device'];
+  var panes=['files','media','notes','bookmarks','rss','apps','notifications','pomodoro','device'];
   for(var j=0;j<panes.length;j++){$('pane-'+panes[j]).style.display=panes[j]===name?'':'none';}
   if(name==='files') loadFiles();
   else if(name==='media') loadMedia();
   else if(name==='notes') loadNotes();
   else if(name==='bookmarks') loadBookmarks();
+  else if(name==='rss') loadRss();
+  else if(name==='apps') loadApps();
+  else if(name==='notifications'){ loadNotifications(); if(!notifTimer) notifTimer=setInterval(loadNotifications,3000); }
   else if(name==='device') loadDevice();
+  if(name!=='notifications' && notifTimer){ clearInterval(notifTimer); notifTimer=null; }
 }
 function post(action,body,ok,err){
   var xhr=new XMLHttpRequest();
@@ -314,6 +338,64 @@ function loadDevice(){
     $('device-list').innerHTML=d?renderAny(d):'failed';
   };
   xhr.send(null);
+}
+
+// ---- rss ----
+function loadRss(){
+  post('rss/list',{},function(d){
+    var feeds=d.feeds||[];
+    var rows=['<table class="list"><tr><th>标题</th><th>URL</th><th></th></tr>'];
+    for(var i=0;i<feeds.length;i++){
+      var f=feeds[i];
+      rows.push('<tr><td>'+esc(f.title||f.url)+'</td><td>'+esc(f.url)+'</td><td><button class="red" data-id="'+esc(f.id)+'" onclick="rssRemove(this.getAttribute(\'data-id\'))">移除</button></td></tr>');
+    }
+    rows.push('</table>');
+    $('rss-feeds').innerHTML=rows.join('');
+  });
+  post('rss/items',{},function(d){
+    var items=d.items||[];
+    var rows=['<table class="list"><tr><th>标题</th><th>时间</th></tr>'];
+    for(var j=0;j<items.length;j++){
+      var it=items[j];
+      rows.push('<tr><td><a href="'+esc(it.link)+'" target="_blank">'+esc(it.title)+'</a><div class="hint">'+esc(it.summary||'')+'</div></td><td>'+esc(it.pub_date?new Date(it.pub_date*1000).toLocaleString():'')+'</td></tr>');
+    }
+    rows.push('</table>');
+    $('rss-items').innerHTML=items.length?rows.join(''):'no items (点击刷新)';
+  });
+}
+function rssAdd(){ var u=$('rss-url').value; if(!u) return; post('rss/add',{url:u},function(){ $('rss-url').value=''; loadRss(); }); }
+function rssRemove(id){ post('rss/remove',{id:id},function(){ loadRss(); }); }
+function rssFetch(){
+  post('rss/fetch',{},function(d){
+    loadRss();
+    var ks=[];
+    for(var k in (d&&d.errors||{})) ks.push(k+': '+d.errors[k]);
+    if(ks.length) alert(ks.join('\n'));
+  });
+}
+
+// ---- apps ----
+var appsData=[];
+function loadApps(){ post('apps',{},function(d){ appsData=d.apps||[]; renderApps(); }); }
+function renderApps(){
+  var q=($('apps-filter')?$('apps-filter').value:'').toLowerCase();
+  var rows=['<table class="list"><tr><th>名称</th><th>命令</th></tr>'];
+  var n=0;
+  for(var i=0;i<appsData.length;i++){
+    var a=appsData[i];
+    if(q && a.name.toLowerCase().indexOf(q)<0 && (!a.detail||a.detail.toLowerCase().indexOf(q)<0)) continue;
+    rows.push('<tr><td>'+esc(a.name)+'</td><td>'+esc(a.detail||'')+'</td></tr>'); n++;
+  }
+  rows.push('</table>');
+  $('apps-list').innerHTML=n?rows.join(''):'no apps';
+}
+
+// ---- notifications ----
+var notifTimer=null;
+function loadNotifications(){
+  post('notifications',{},function(d){
+    $('notif-list').innerHTML=renderAny(d.notifications||d);
+  });
 }
 
 loadFiles();
