@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/envsh/fedlet/fbprotocols/fbshared"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 )
 
 const (
@@ -116,6 +117,65 @@ func (s *loginState) set(stage, errMsg string) {
 	}
 }
 
+// debugSnapshot is the /api/debug document: shareable diagnostics with every
+// cookie value redacted (the page copies it for issue reports).
+type debugSnapshot struct {
+	Stage       string            `json:"stage"`
+	User        string            `json:"user,omitempty"`
+	Error       string            `json:"error,omitempty"`
+	AuthStatus  string            `json:"auth_status"`
+	AuthUser    string            `json:"auth_user,omitempty"`
+	LastAuthErr string            `json:"last_auth_err,omitempty"`
+	Cookies     map[string]string `json:"cookies"`
+	TLSClient   bool              `json:"tls_client"`
+	TLSProfile  string            `json:"tls_profile,omitempty"`
+	GoVersion   string            `json:"go_version"`
+	Diag        []authDiagEvent   `json:"diag,omitempty"`
+}
+
+// buildDebugSnapshot gathers the login state, auth state, cookie names and
+// the tail of the diagnostic ring. Cookie values are redacted: the snapshot is
+// meant to be pasted into an issue.
+func buildDebugSnapshot(ls *loginState) debugSnapshot {
+	snap := debugSnapshot{
+		AuthStatus: AuthStatus(),
+		AuthUser:   AuthUser(),
+		Cookies:    map[string]string{},
+		TLSClient:  tlsclient.EnvOn("TLS_CLIENT"),
+		TLSProfile: os.Getenv("TLS_CLIENT_PROFILE"),
+		GoVersion:  runtime.Version(),
+	}
+	if ls != nil {
+		st := ls.snapshot()
+		snap.Stage, _ = st["stage"].(string)
+		snap.User, _ = st["user"].(string)
+		snap.Error, _ = st["error"].(string)
+	}
+	if err := LastAuthErr(); err != nil {
+		snap.LastAuthErr = err.Error()
+	}
+	for name, val := range client().cookies.all() {
+		snap.Cookies[name] = redactCookie(val)
+	}
+	diag := loadAuthDiag(authDiagPathFn())
+	if len(diag) > 5 {
+		diag = diag[len(diag)-5:]
+	}
+	snap.Diag = diag
+	return snap
+}
+
+// redactCookie summarizes a cookie value without leaking it.
+func redactCookie(v string) string {
+	if v == "" {
+		return "empty"
+	}
+	if len(v) <= 6 {
+		return "len=" + strconv.Itoa(len(v)) + " ***"
+	}
+	return "len=" + strconv.Itoa(len(v)) + " " + v[:3] + "***" + v[len(v)-3:]
+}
+
 var ui struct {
 	mu     sync.Mutex
 	active bool
@@ -183,6 +243,10 @@ func startLoginUI() (string, error) {
 		}
 		writeJSONMap(w, ls.snapshot())
 	})
+	mux.HandleFunc("/api/debug", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(buildDebugSnapshot(ls))
+	})
 	mux.HandleFunc("/api/phone", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -222,6 +286,7 @@ func startLoginUI() (string, error) {
 			writeJSONMap(w, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		humanWarmup(client())
 		if err := verifySession(); err != nil {
 			ls.set(stageFailed, err.Error())
 			writeJSONMap(w, map[string]any{"ok": false, "error": err.Error()})
@@ -256,10 +321,7 @@ func startLoginUI() (string, error) {
 		}
 		c := client()
 		c.cookies.set("a1", req.A1)
-		c.cookies.set(xhsWebSessionName, req.Session)
-		if req.Sec != "" {
-			c.cookies.set(webSessionSecCookie, req.Sec)
-		}
+		setSessionCookies(req.Session, req.Sec)
 		if req.WebID != "" {
 			c.cookies.set("webId", req.WebID)
 		}
@@ -399,6 +461,7 @@ func runQRFlow(ls *loginState) {
 				ls.set(stageFailed, err.Error())
 				return
 			}
+			humanWarmup(client())
 			if err := verifySession(); err != nil {
 				ls.set(stageFailed, err.Error())
 				return
@@ -538,6 +601,8 @@ pre{white-space:pre;word-break:break-all;background:#f6f6f6;padding:10px}
 <div id="userbox" style="display:none">登录成功:<b id="user"></b></div>
 <div id="donebox" class="done" style="display:none">✓ 已登录成功:<b id="doneuser"></b></div>
 <div id="failed" class="err" style="display:none"></div>
+<div style="margin-top:10px"><button class="blue" onclick="copyDebug()">复制调试信息</button></div>
+<pre id="debugout" style="display:none"></pre>
 </div>
 <div class="card" id="riskcard" style="display:none">
 <h2>风控验证</h2>
@@ -557,7 +622,7 @@ pre{white-space:pre;word-break:break-all;background:#f6f6f6;padding:10px}
 <h2>手机号 + 验证码</h2>
 <div id="phoneform">
   <input id="phone" type="tel" placeholder="手机号" autocomplete="tel">
-  <button onclick="sendCode()">发送验证码</button>
+  <button id="sendbtn" onclick="sendCode()">发送验证码</button>
 </div>
 <div id="codeform" style="display:none">
   <input id="code" type="text" placeholder="验证码" autocomplete="one-time-code">
@@ -578,6 +643,7 @@ pre{white-space:pre;word-break:break-all;background:#f6f6f6;padding:10px}
 <p>注意:Cookie 有效期有限,过期后需重新获取</p>
 </div>
 <div id="cookieform">
+  <input id="cookie_raw" type="text" placeholder="整串 cookie(可选): a1=...; web_session=...; websectiga=..." autocomplete="off">
   <input id="cookie_a1" type="text" placeholder="a1(必填)" autocomplete="off">
   <input id="cookie_session" type="text" placeholder="web_session(必填)" autocomplete="off">
   <input id="cookie_sec" type="text" placeholder="web_session_sec(可选)" autocomplete="off">
@@ -641,12 +707,37 @@ function renderRisk(rk){
 function riskContinue(){
   postJSON('/api/risk/continue',{}, function(){ hide($('riskcard')); }, function(){});
 }
+var sendTimer=null;
+function sendCooldown(sec){
+  var btn=$('sendbtn');
+  if(!btn) return;
+  if(sendTimer){ clearInterval(sendTimer); sendTimer=null; }
+  var left=sec;
+  btn.disabled=true;
+  btn.innerHTML='重新发送('+left+'s)';
+  sendTimer=setInterval(function(){
+    left--;
+    if(left<=0){ clearInterval(sendTimer); sendTimer=null; btn.disabled=false; btn.innerHTML='发送验证码'; return; }
+    btn.innerHTML='重新发送('+left+'s)';
+  },1000);
+}
 function sendCode(){
   var phone=trim($('phone').value);
+  var btn=$('sendbtn');
+  if(btn && btn.disabled) return;
+  if(btn) btn.disabled=true;
   postJSON('/api/phone',{phone:phone}, function(j){
-    if(j.ok){ hide($('phoneform')); show($('codeform')); hide($('phonemsg')); }
-    else { show($('phonemsg')); setText($('phonemsg'),'发送验证码失败:\n'+(j.error||'')); }
-  }, function(e){ show($('phonemsg')); setText($('phonemsg'),'发送验证码失败:\n'+((e&&e.error)||'网络错误')); });
+    if(j.ok){ hide($('phoneform')); show($('codeform')); hide($('phonemsg')); sendCooldown(60); }
+    else {
+      show($('phonemsg'));
+      setText($('phonemsg'),'发送验证码失败:\n'+(j.error||'')+'\n可改用扫码登录(不消耗短信次数)或稍后再试。');
+      sendCooldown(60);
+    }
+  }, function(e){
+    show($('phonemsg'));
+    setText($('phonemsg'),'发送验证码失败:\n'+((e&&e.error)||'网络错误')+'\n可改用扫码登录(不消耗短信次数)或稍后再试。');
+    sendCooldown(60);
+  });
 }
 function doVerify(){
   var phone=trim($('phone').value);
@@ -657,19 +748,70 @@ function doVerify(){
   }, function(e){ show($('phonemsg')); setText($('phonemsg'),'登录失败:\n'+((e&&e.error)||'网络错误')); });
 }
 function cookieLogin(){
-  var a1=trim($('cookie_a1').value);
-  var web_session=trim($('cookie_session').value);
-  var web_session_sec=trim($('cookie_sec').value);
-  var webId=trim($('cookie_webid').value);
+  var raw=trim($('cookie_raw').value);
+  var extra={};
+  if(raw){
+    var parts=raw.split(';');
+    for(var i=0;i<parts.length;i++){
+      var part=trim(parts[i]);
+      if(!part) continue;
+      var eq=part.indexOf('=');
+      if(eq<=0) continue;
+      extra[trim(part.substring(0,eq))]=trim(part.substring(eq+1));
+    }
+  }
+  var a1=trim($('cookie_a1').value)||extra.a1||'';
+  var web_session=trim($('cookie_session').value)||extra.web_session||'';
+  var web_session_sec=trim($('cookie_sec').value)||extra.web_session_sec||'';
+  var webId=trim($('cookie_webid').value)||extra.webId||'';
+  delete extra.a1; delete extra.web_session; delete extra.web_session_sec; delete extra.webId;
   var msg=$('cookiemsg'); hide(msg);
   if(!a1||!web_session){ show(msg); setText(msg,'a1 和 web_session 为必填项'); return; }
   var body={a1:a1,web_session:web_session};
   if(web_session_sec) body.web_session_sec=web_session_sec;
   if(webId) body.webId=webId;
+  if(raw) body.extra=extra;
   postJSON('/api/cookie',body, function(j){
     if(j.ok){ showLoginSuccess(j.user||''); }
     else { show(msg); setText(msg,'Cookie 登录失败:\n'+(j.error||'')); }
   }, function(e){ show(msg); setText(msg,'Cookie 登录失败:\n'+((e&&e.error)||'网络错误')); });
+}
+function fmtDebug(d){
+  var lines=[];
+  lines.push('fedlet xhs debug '+new Date().toISOString());
+  lines.push('page: '+location.href);
+  lines.push('stage: '+(d.stage||''));
+  if(d.user) lines.push('user: '+d.user);
+  if(d.error) lines.push('error: '+d.error);
+  lines.push('auth: status='+(d.auth_status||'')+' user='+(d.auth_user||'')+(d.last_auth_err?' last_err='+d.last_auth_err:''));
+  var ck=[];
+  for(var k in (d.cookies||{})) ck.push(k+'='+d.cookies[k]);
+  lines.push('cookies: '+ck.join(' '));
+  lines.push('tls_client: '+(d.tls_client?'on':'off')+(d.tls_profile?' profile='+d.tls_profile:''));
+  lines.push('go: '+(d.go_version||''));
+  var dg=d.diag||[];
+  if(dg.length){
+    lines.push('diag(last '+dg.length+'):');
+    for(var i=0;i<dg.length;i++){ var e=dg[i]; lines.push('  '+(e.time||'')+' '+(e.source||'')+' '+(e.err_class||'')+' '+(e.http_status||'')+' '+(e.err||'')); }
+  }
+  return lines.join('\n');
+}
+function copyDebug(){
+  getJSON('/api/debug', function(d){
+    var text=fmtDebug(d);
+    var ta=document.createElement('textarea');
+    ta.value=text;
+    document.body.appendChild(ta);
+    ta.select();
+    var copied=false;
+    try{ copied=document.execCommand('copy'); }catch(e){}
+    document.body.removeChild(ta);
+    var out=$('debugout');
+    show(out);
+    setText(out, (copied?'(已复制到剪贴板)\n':'(复制失败,请手动全选复制)\n')+text);
+  }, function(){
+    var out=$('debugout'); show(out); setText(out,'获取调试信息失败');
+  });
 }
 poll();pollTimer=setInterval(poll,1500);
 </script>

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -987,6 +988,450 @@ func TestWarmupPersistOnlyWithSession(t *testing.T) {
 	}
 }
 
+// TestSetSessionCookiesSyncsAlias pins that one login session is stored
+// under both the server cookie name and the local marker.
+func TestSetSessionCookiesSyncsAlias(t *testing.T) {
+	old := session
+	sessionMu.Lock()
+	if session == nil {
+		session = newXHSClient(clientOptions{})
+	}
+	s := session
+	sessionMu.Unlock()
+	defer func() {
+		sessionMu.Lock()
+		session = old
+		sessionMu.Unlock()
+	}()
+
+	setSessionCookies("new-sess", "new-sec")
+	if got := s.cookies.get("web_session"); got != "new-sess" {
+		t.Fatalf("web_session = %q", got)
+	}
+	if got := s.cookies.get(xhsWebSessionName); got != "new-sess" {
+		t.Fatalf("WebSession = %q", got)
+	}
+	if got := s.cookies.get(webSessionSecCookie); got != "new-sec" {
+		t.Fatalf("web_session_sec = %q", got)
+	}
+	s.cookies.set(webSessionSecCookie, "old-sec")
+	setSessionCookies("newer", "")
+	if got := s.cookies.get(webSessionSecCookie); got != "" {
+		t.Fatalf("empty sec must clear web_session_sec, got %q", got)
+	}
+}
+
+// TestDecodeEmptyBodyError pins the diagnostic message for an empty API body.
+func TestDecodeEmptyBodyError(t *testing.T) {
+	if _, _, err := decodeXHSPayload(nil, http.StatusOK); err == nil || !strings.Contains(err.Error(), "empty body") {
+		t.Fatalf("err = %v, want empty-body context", err)
+	}
+}
+
+// TestVerifySessionRetriesEmptyBody pins the single delayed retry: an empty
+// 200 from /user/me must not discard a freshly logged-in session.
+func TestVerifySessionRetriesEmptyBody(t *testing.T) {
+	old := session
+	sessionMu.Lock()
+	if session == nil {
+		session = newXHSClient(clientOptions{})
+	}
+	s := session
+	sessionMu.Unlock()
+	defer func() {
+		sessionMu.Lock()
+		session = old
+		sessionMu.Unlock()
+	}()
+
+	calls := 0
+	s.http = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		calls++
+		body := ""
+		if calls > 1 {
+			body = `{"code":0,"data":{"nickname":"u1","user_id":"id1"}}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    r,
+		}, nil
+	})}
+	s.cookies.set(xhsWebSessionName, "sess")
+	oldDelay := verifyRetryDelay
+	verifyRetryDelay = 0
+	defer func() { verifyRetryDelay = oldDelay }()
+	if err := verifySession(); err != nil {
+		t.Fatalf("verifySession: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2 (one retry)", calls)
+	}
+}
+
+// TestDebugSnapshotRedactsCookies pins that /api/debug never leaks a cookie
+// value: the page copies the snapshot for issue reports.
+func TestDebugSnapshotRedactsCookies(t *testing.T) {
+	old := session
+	sessionMu.Lock()
+	if session == nil {
+		session = newXHSClient(clientOptions{})
+	}
+	s := session
+	sessionMu.Unlock()
+	defer func() {
+		sessionMu.Lock()
+		session = old
+		sessionMu.Unlock()
+	}()
+
+	const secret = "SUPERSECRETSESSIONVALUE"
+	s.cookies.set("web_session", secret)
+	t.Cleanup(func() { s.cookies.del("web_session") })
+
+	snap := buildDebugSnapshot(nil)
+	if got := snap.Cookies["web_session"]; !strings.Contains(got, "***") || strings.Contains(got, secret) {
+		t.Fatalf("web_session summary = %q", got)
+	}
+	if snap.GoVersion == "" {
+		t.Fatal("go_version missing")
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), secret) {
+		t.Fatal("debug snapshot leaked the cookie value")
+	}
+}
+
+// TestLoginPageES5 keeps the embedded login page on ES5: Opera 12.16
+// (Presto/Carakan) fails to parse the whole script block on ES6 syntax.
+func TestLoginPageES5(t *testing.T) {
+	for _, b := range []string{"=>", "async ", "await ", "fetch(", "classList.toggle("} {
+		if strings.Contains(loginPageHTML, b) {
+			t.Errorf("login page uses ES6+ construct %q; Opera 12.16/Presto does not support it", b)
+		}
+	}
+	if regexp.MustCompile(`\b(let|const)\s`).MatchString(loginPageHTML) {
+		t.Error("login page uses ES6 let/const; Opera 12.16/Presto does not support it")
+	}
+}
+
+// TestCookieHeaderDropsLegacyAlias pins the wire cookie set: the legacy
+// local alias must never be sent (a real browser has only web_session).
+func TestCookieHeaderDropsLegacyAlias(t *testing.T) {
+	c := newXHSClient(clientOptions{})
+	c.cookies.set("a1", "aa")
+	c.cookies.set(xhsWebSessionName, "sess")
+	c.cookies.set(legacyWebSessionAlias, "sess")
+	h := c.cookieHeader()
+	if strings.Contains(h, legacyWebSessionAlias+"=") {
+		t.Fatalf("Cookie = %q, legacy alias must not be sent", h)
+	}
+	if !strings.Contains(h, xhsWebSessionName+"=sess") {
+		t.Fatalf("Cookie = %q, want web_session", h)
+	}
+}
+
+// TestNewClientSurfacesRedirects pins the no-redirect policy: a 3xx is an
+// anomaly that must be reported with its Location, not silently followed.
+func TestNewClientSurfacesRedirects(t *testing.T) {
+	c := newXHSClient(clientOptions{})
+	plain, ok := c.http.(*http.Client)
+	if !ok {
+		t.Skip("TLS_CLIENT enabled in this environment")
+	}
+	calls := 0
+	plain.Transport = stubRT(func(r *http.Request) (*http.Response, error) {
+		calls++
+		h := make(http.Header)
+		h.Set("Location", "https://www.xiaohongshu.com/mobile/login")
+		return &http.Response{StatusCode: http.StatusFound, Header: h, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})
+	c.cookies.set("a1", generateA1())
+	_, _, err := c.getJSON("/api/sns/web/v2/user/me", nil)
+	if err == nil || !strings.Contains(err.Error(), "mobile/login") {
+		t.Fatalf("err = %v, want the redirect Location", err)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (redirect must not be followed)", calls)
+	}
+}
+
+// TestDoSignedEmptyBodyContext pins the empty-200 diagnostic: the error must
+// carry the response headers so the next report is actionable.
+func TestDoSignedEmptyBodyContext(t *testing.T) {
+	c := newXHSClient(clientOptions{})
+	c.http = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("Content-Encoding", "gzip")
+		return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})}
+	c.cookies.set("a1", generateA1())
+	_, _, err := c.getJSON("/api/sns/web/v2/user/me", nil)
+	if err == nil || !strings.Contains(err.Error(), `ct="text/html; charset=utf-8"`) || !strings.Contains(err.Error(), `enc="gzip"`) {
+		t.Fatalf("err = %v, want content-type/encoding context", err)
+	}
+}
+
+// TestProbeIdentityFallback pins the dual endpoint: a 404 on selfinfo retries
+// /user/me, a risk challenge does not.
+func TestProbeIdentityFallback(t *testing.T) {
+	c := newXHSClient(clientOptions{})
+	var urls []string
+	c.http = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		urls = append(urls, r.URL.Path)
+		if r.URL.Path == selfInfoURL {
+			return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"code":0,"data":{"nickname":"u"}}`)), Request: r}, nil
+	})}
+	c.cookies.set("a1", generateA1())
+	out, _, err := probeIdentity(c)
+	if err != nil || out["nickname"] != "u" {
+		t.Fatalf("out=%v err=%v", out, err)
+	}
+	if len(urls) != 2 || urls[0] != selfInfoURL || urls[1] != loginStatusURL {
+		t.Fatalf("urls = %v", urls)
+	}
+}
+
+func TestProbeIdentityRiskNoFallback(t *testing.T) {
+	c := newXHSClient(clientOptions{})
+	var urls []string
+	c.http = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		urls = append(urls, r.URL.Path)
+		return &http.Response{StatusCode: httpStatusRisk, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
+	})}
+	c.cookies.set("a1", generateA1())
+	_, status, err := probeIdentity(c)
+	if err == nil || status != httpStatusRisk {
+		t.Fatalf("status=%d err=%v", status, err)
+	}
+	if len(urls) != 1 || urls[0] != selfInfoURL {
+		t.Fatalf("urls = %v, want only selfinfo", urls)
+	}
+}
+
+// TestAbsorbHomepageMergesCookies pins the post-login navigation: Set-Cookie
+// is merged into the jar and existing cookies survive.
+func TestAbsorbHomepageMergesCookies(t *testing.T) {
+	old := hc
+	defer func() { hc = old }()
+	hc = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Add("Set-Cookie", "gid=abc; Path=/")
+		h.Add("Set-Cookie", "websectiga=def; Path=/")
+		return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader("<html>")), Request: r}, nil
+	})}
+	c := newXHSClient(clientOptions{})
+	c.cookies.set("a1", "keep")
+	if n := absorbHomepage(c); n != 2 {
+		t.Fatalf("absorbed = %d, want 2", n)
+	}
+	if c.cookies.get("gid") != "abc" || c.cookies.get("websectiga") != "def" {
+		t.Fatalf("jar = %v", c.cookies.all())
+	}
+	if c.cookies.get("a1") != "keep" {
+		t.Fatal("merge must not drop existing cookies")
+	}
+}
+
+// TestHumanWarmupSequence pins the human order after login: home page, pause,
+// feed, pause, feed. No polling interval is involved.
+func TestHumanWarmupSequence(t *testing.T) {
+	oldHome, oldFeed, oldPause := absorbHomepageFn, fetchHomefeedFn, humanPauseFn
+	defer func() { absorbHomepageFn, fetchHomefeedFn, humanPauseFn = oldHome, oldFeed, oldPause }()
+	t.Setenv("XHS_DISABLE_WARMUP", "")
+	var steps []string
+	absorbHomepageFn = func(c *xhsClient) int { steps = append(steps, "home"); return 3 }
+	fetchHomefeedFn = func(cat string) (*HomefeedResp, error) { steps = append(steps, "feed"); return &HomefeedResp{}, nil }
+	humanPauseFn = func(min, max time.Duration) { steps = append(steps, "pause") }
+	humanWarmup(newXHSClient(clientOptions{}))
+	if got, want := strings.Join(steps, ","), "home,pause,feed,pause,feed"; got != want {
+		t.Fatalf("steps = %s, want %s", got, want)
+	}
+}
+
+func TestHumanWarmupDisabled(t *testing.T) {
+	t.Setenv("XHS_DISABLE_WARMUP", "1")
+	oldHome := absorbHomepageFn
+	defer func() { absorbHomepageFn = oldHome }()
+	called := false
+	absorbHomepageFn = func(c *xhsClient) int { called = true; return 0 }
+	humanWarmup(newXHSClient(clientOptions{}))
+	if called {
+		t.Fatal("warmup must be skipped when XHS_DISABLE_WARMUP is set")
+	}
+}
+
+// TestLegacyCookiesNotSent pins that non-browser leftovers never reach the
+// wire even when they are still in the jar.
+func TestLegacyCookiesNotSent(t *testing.T) {
+	c := newXHSClient(clientOptions{})
+	for _, n := range legacyCookies {
+		c.cookies.set(n, "leftover")
+	}
+	c.cookies.set("a1", "aa")
+	h := c.cookieHeader()
+	for _, n := range legacyCookies {
+		if strings.Contains(h, n+"=") {
+			t.Errorf("legacy cookie %s sent: %q", n, h)
+		}
+	}
+	if !strings.Contains(h, "a1=aa") {
+		t.Fatalf("Cookie = %q, want a1 kept", h)
+	}
+}
+
+// TestLoadAuthDropsLegacyCookies pins the cleanup of old jars that still carry
+// the alias and last_web_session.
+func TestLoadAuthDropsLegacyCookies(t *testing.T) {
+	dir := t.TempDir()
+	old := authFilePathFn
+	authFilePathFn = func() string { return dir + "/xhs-auth.json" }
+	defer func() { authFilePathFn = old }()
+	jar := `{"cookies":{"web_session":"s","WebSession":"s","last_web_session":"old","a1":"aa"},"status":"ready"}`
+	if err := os.WriteFile(authFilePathFn(), []byte(jar), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := newXHSClient(clientOptions{})
+	loadAuthInto(c)
+	for _, n := range legacyCookies {
+		if got := c.cookies.get(n); got != "" {
+			t.Fatalf("%s = %q, want dropped", n, got)
+		}
+	}
+	if got := c.cookies.get(xhsWebSessionName); got != "s" {
+		t.Fatalf("web_session = %q, want s", got)
+	}
+}
+
+// TestWarmupThrottledButRefreshesMissingCookie pins the warmup policy: repeat
+// calls are throttled while the fingerprint cookies are fresh, but a missing
+// one forces a refresh.
+func TestWarmupThrottledButRefreshesMissingCookie(t *testing.T) {
+	oldHC := hc
+	defer func() { hc = oldHC }()
+	calls := 0
+	hc = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		calls++
+		h := make(http.Header)
+		h.Add("Set-Cookie", "websectiga=v; Path=/")
+		h.Add("Set-Cookie", "sec_poison_id=p; Path=/")
+		return &http.Response{StatusCode: http.StatusOK, Header: h, Body: io.NopCloser(strings.NewReader("<html>")), Request: r}, nil
+	})}
+	warmupMu.Lock()
+	oldAt := lastWarmupAt
+	lastWarmupAt = time.Time{}
+	warmupMu.Unlock()
+	defer func() {
+		warmupMu.Lock()
+		lastWarmupAt = oldAt
+		warmupMu.Unlock()
+	}()
+	t.Setenv("XHS_DISABLE_WARMUP", "")
+
+	c := newXHSClient(clientOptions{})
+	warmupVisitor(c)
+	warmupVisitor(c) // throttled: cookies present, warmup just ran
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (throttled)", calls)
+	}
+	c.cookies.del("websectiga")
+	warmupVisitor(c) // missing fingerprint cookie forces a refresh
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2 (refresh on missing cookie)", calls)
+	}
+}
+
+// TestPhoneSendCodeSurfacesThrottle pins that a throttled send_code is an
+// error, not a silent success: the UI must not claim the SMS was sent.
+func TestPhoneSendCodeSurfacesThrottle(t *testing.T) {
+	old := session
+	sessionMu.Lock()
+	if session == nil {
+		session = newXHSClient(clientOptions{})
+	}
+	s := session
+	sessionMu.Unlock()
+	defer func() {
+		sessionMu.Lock()
+		session = old
+		sessionMu.Unlock()
+	}()
+
+	s.http = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusUnauthorized,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"code":-1,"msg":"frequent"}`)),
+			Request:    r,
+		}, nil
+	})}
+	s.cookies.set("a1", generateA1())
+	if err := phoneSendCode("13800138000", "86"); err == nil {
+		t.Fatal("a throttled send_code must not be reported as success")
+	}
+}
+
+// TestProbeIdentityCounterFallback pins the third probe: when both identity
+// endpoints are soft-blocked but the unread counter answers, the session is
+// alive and the stored user is kept.
+func TestProbeIdentityCounterFallback(t *testing.T) {
+	c := newXHSClient(clientOptions{})
+	var urls []string
+	c.http = &http.Client{Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+		urls = append(urls, r.URL.Path)
+		if r.URL.Path == unreadCountURL {
+			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"code":0,"data":{"unread_count":3}}`)), Request: r}, nil
+		}
+		return &http.Response{StatusCode: http.StatusNotFound, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})}
+	c.cookies.set("a1", generateA1())
+	out, _, err := probeIdentity(c)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(out) != 0 {
+		t.Fatalf("out = %v, want empty identity", out)
+	}
+	want := []string{selfInfoURL, loginStatusURL, unreadCountURL}
+	if strings.Join(urls, ",") != strings.Join(want, ",") {
+		t.Fatalf("urls = %v, want %v", urls, want)
+	}
+}
+
+// TestSetSessionCookiesRecordsDelta pins the diagnostic: a login records the
+// cookie names it refreshed (never their values).
+func TestSetSessionCookiesRecordsDelta(t *testing.T) {
+	old := session
+	sessionMu.Lock()
+	if session == nil {
+		session = newXHSClient(clientOptions{})
+	}
+	sessionMu.Unlock()
+	defer func() {
+		sessionMu.Lock()
+		session = old
+		sessionMu.Unlock()
+	}()
+	setSessionCookies("delta-sess", "delta-sec")
+	events := loadAuthDiag(authDiagPathFn())
+	found := false
+	for _, e := range events {
+		if e.Source == "login_cookies" && strings.Contains(e.Err, "web_session") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("login cookie delta not recorded (events=%d)", len(events))
+	}
+}
+
 func TestMarkSessionInvalidClearsCookie(t *testing.T) {
 	old := session
 	sessionMu.Lock()
@@ -1000,14 +1445,18 @@ func TestMarkSessionInvalidClearsCookie(t *testing.T) {
 
 	c := client()
 	c.cookies.set(xhsWebSessionName, "dead")
+	c.cookies.set("web_session", "dead")
+	c.cookies.set(webSessionSecCookie, "dead-sec")
 	authMu.Lock()
 	lastAuthErr = nil
 	authMu.Unlock()
 
 	markSessionInvalid(errors.New("xhs: rejected"))
 
-	if got := c.cookies.get(xhsWebSessionName); got != "" {
-		t.Fatalf("dead web_session must be dropped from the jar, got %q", got)
+	for _, name := range []string{xhsWebSessionName, "web_session", webSessionSecCookie} {
+		if got := c.cookies.get(name); got != "" {
+			t.Fatalf("dead %s must be dropped from the jar, got %q", name, got)
+		}
 	}
 	if got := AuthStatus(); got != AuthStatusEmpty {
 		t.Fatalf("AuthStatus=%q, want empty (cookie dropped)", got)

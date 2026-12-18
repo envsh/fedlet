@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,7 +48,9 @@ const (
 // auth user/me identity envelope (GET /api/sns/web/v2/user/me).
 type meEnvelope struct {
 	Nickname   string `json:"nickname"`
+	NickName   string `json:"nick_name"`
 	UserID     string `json:"user_id"`
+	Userid     string `json:"userid"`
 	Guest      bool   `json:"guest"`
 	IPLocation string `json:"ip_location"`
 }
@@ -61,6 +64,7 @@ const (
 	checkCodeURL   = "/api/sns/web/v1/login/check_code"
 	loginCodeURL   = "/api/sns/web/v2/login/code"
 	loginStatusURL = "/api/sns/web/v2/user/me"
+	selfInfoURL    = "/api/sns/web/v1/user/selfinfo"
 
 	// webSessionSecCookie mirrors the web_session_sec login cookie; it is
 	// persisted alongside the main session and cleared on every relogin.
@@ -232,46 +236,71 @@ func client() *xhsClient {
 	return session
 }
 
-// warmupOnce keeps the homepage warmup to the first session lazily (a fresh
-// browser visits the page before its first API call; the WAF/visitor cookies it
-// sets — gid, websectiga, acw_* — complete the cookie set the signature
-// headers assume).
-var warmupOnce sync.Once
+// warmupThrottle keeps the homepage warmup from hammering the site while
+// still allowing a refresh later: the WAF/visitor cookies it sets (gid,
+// websectiga, acw_*) expire, so a one-shot sync.Once is not enough.
+const warmupThrottle = 10 * time.Minute
 
+var (
+	warmupMu     sync.Mutex
+	lastWarmupAt time.Time
+)
+
+// warmupVisitor refreshes the visitor/WAF cookies from the home page. The
+// first call always runs; later calls run only when a fingerprint cookie is
+// missing or the throttle has elapsed.
 func warmupVisitor(c *xhsClient) {
 	if os.Getenv("XHS_DISABLE_WARMUP") != "" {
 		return
 	}
-	warmupOnce.Do(func() {
-		req, _ := http.NewRequest(http.MethodGet, xhsBaseURL+"/", nil)
-		req.Header.Set("User-Agent", xhsUA)
-		req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-		resp, err := hc.Do(req)
-		if err != nil {
-			logPrefix("warmup GET / failed: %v", err)
-			return
-		}
-		defer resp.Body.Close()
-		_, _ = io.Copy(io.Discard, resp.Body)
-		var jar map[string]string
-		for _, ck := range resp.Cookies() {
-			if jar == nil {
-				jar = map[string]string{}
-			}
+	warmupMu.Lock()
+	need := lastWarmupAt.IsZero() || time.Since(lastWarmupAt) > warmupThrottle ||
+		!c.cookies.has("websectiga") || !c.cookies.has("sec_poison_id")
+	if !need {
+		warmupMu.Unlock()
+		return
+	}
+	lastWarmupAt = time.Now()
+	warmupMu.Unlock()
+
+	n := absorbHomepage(c)
+	persistWarmupJar(c)
+	logPrefix("warmup absorbed %d cookies", n)
+}
+
+// absorbHomepage performs the browser's post-login navigation: GET the home
+// page and merge its Set-Cookie into the jar. It returns how many cookies
+// arrived and never fails the caller.
+func absorbHomepage(c *xhsClient) int {
+	req, err := http.NewRequest(http.MethodGet, xhsBaseURL+"/", nil)
+	if err != nil {
+		return 0
+	}
+	req.Header.Set("User-Agent", xhsUA)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	resp, err := hc.Do(req)
+	if err != nil {
+		logPrefix("homepage GET failed: %v", err)
+		return 0
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	jar := map[string]string{}
+	for _, ck := range resp.Cookies() {
+		if ck.Value != "" {
 			jar[ck.Name] = ck.Value
 		}
-		if len(jar) > 0 {
-			// Merge, never replace: load() would wipe the persisted jar (a1,
-			// webId, and the logged-in WebSession) with just the visitor-cookie
-			// set, which silently kills the real session and the signature.
-			for k, v := range jar {
-				c.cookies.set(k, v)
-			}
-			c.syncFromJar()
-			persistWarmupJar(c)
-		}
-		logPrefix("warmup absorbed %d cookies", len(jar))
-	})
+	}
+	if len(jar) == 0 {
+		return 0
+	}
+	// Merge, never replace: load() would wipe the persisted jar (a1, webId and
+	// the logged-in session) with just the visitor-cookie set.
+	for k, v := range jar {
+		c.cookies.set(k, v)
+	}
+	c.syncFromJar()
+	return len(jar)
 }
 
 // AuthStatus returns the current credential state: empty/ready/invalid.
@@ -384,7 +413,12 @@ func markSessionInvalidFrom(err error, status int, endpoint string) {
 	lastAuthErr = err
 	authMu.Unlock()
 	authStatusInvalid()
-	client().cookies.del(xhsWebSessionName)
+	c := client()
+	c.cookies.del(xhsWebSessionName)
+	c.cookies.del(webSessionSecCookie)
+	for _, name := range legacyCookies {
+		c.cookies.del(name)
+	}
 	recordAuthDiag(newAuthDiagEvent("session_invalid", endpoint, status, err, before, AuthStatus()))
 }
 
@@ -392,6 +426,58 @@ func clearAuthErr() {
 	authMu.Lock()
 	lastAuthErr = nil
 	authMu.Unlock()
+}
+
+// verifyRetryDelay spaces the single /user/me retry; tests zero it.
+var verifyRetryDelay = time.Second
+
+// retryableVerifyErr reports a transient /user/me failure (empty body, 5xx or
+// network) worth one retry before touching the session.
+func retryableVerifyErr(err error, status int) bool {
+	if err == nil {
+		return false
+	}
+	if status == 0 || status >= 500 {
+		return true
+	}
+	return strings.Contains(err.Error(), "empty body")
+}
+
+// probeIdentity reads the logged-in identity, preferring selfinfo (the
+// endpoint the web client checks after login) and falling back to /user/me
+// only for transient failures.
+func probeIdentity(c *xhsClient) (map[string]any, int, error) {
+	out, status, err := c.getJSON(selfInfoURL, nil)
+	if err == nil || !fallbackIdentityErr(err, status) {
+		return out, status, err
+	}
+	logPrefix("selfinfo unavailable (%v), falling back to %s", err, loginStatusURL)
+	out, status, err = c.getJSON(loginStatusURL, nil)
+	if err == nil || !fallbackIdentityErr(err, status) {
+		return out, status, err
+	}
+	logPrefix("%s unavailable (%v), probing %s", loginStatusURL, err, unreadCountURL)
+	if _, status2, err2 := c.getJSON(unreadCountURL, nil); err2 == nil {
+		// The session answered: no identity fields, keep the stored user.
+		return map[string]any{}, status2, nil
+	}
+	return out, status, err
+}
+
+// fallbackIdentityErr reports whether a selfinfo failure is worth retrying on
+// /user/me: transient or unknown-endpoint failures only, never risk control or
+// a rejected session.
+func fallbackIdentityErr(err error, status int) bool {
+	if err == nil {
+		return false
+	}
+	if status == httpStatusRisk || status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return false
+	}
+	if errors.Is(err, ErrNotLoggedIn) || isAuthRejectedText(err) {
+		return false
+	}
+	return true
 }
 
 // verifySession checks the stored session against /user/me and refreshes the
@@ -405,7 +491,11 @@ func verifySession() error {
 		markSessionInvalid(ErrNotLoggedIn)
 		return ErrNotLoggedIn
 	}
-	out, status, err := c.getJSON(loginStatusURL, nil)
+	out, status, err := probeIdentity(c)
+	if err != nil && retryableVerifyErr(err, status) {
+		time.Sleep(verifyRetryDelay)
+		out, status, err = c.getJSON(loginStatusURL, nil)
+	}
 	if err != nil {
 		if status == httpStatusRisk {
 			// A captcha challenge is not a session failure: keep the current
@@ -424,21 +514,32 @@ func verifySession() error {
 	if b, err := json.Marshal(out); err == nil {
 		_ = json.Unmarshal(b, &me)
 	}
-	if me.Nickname == "" {
-		me.Nickname = shortID(me.UserID)
+	nick, uid := me.Nickname, me.UserID
+	if nick == "" {
+		nick = me.NickName
+	}
+	if uid == "" {
+		uid = me.Userid
+	}
+	if nick == "" {
+		nick = shortID(uid)
 	}
 	a := c.opts.auth
 	a.mu.Lock()
-	a.user = me.Nickname
-	a.userID = me.UserID
+	if nick != "" {
+		a.user = nick
+	}
+	if uid != "" {
+		a.userID = uid
+	}
 	a.status = AuthStatusReady
 	if me.Guest {
 		a.status = authStatusGuest
 	}
 	a.mu.Unlock()
 	clearAuthErr()
-	if me.Nickname != "" {
-		log.Printf("xhs: session ok for %q", me.Nickname)
+	if nick != "" {
+		log.Printf("xhs: session ok for %q", nick)
 	}
 	saveAuth()
 	return nil
@@ -532,26 +633,52 @@ func qrComplete(q *loginQRCode, confirmedUserID string) error {
 	if session == "" {
 		return errors.New("xhs: qr complete returned no session")
 	}
-	client().cookies.set(xhsWebSessionName, session)
-	foldSecureSession(out)
+	setSessionCookies(session, secureSessionFrom(out))
 	return nil
 }
 
-// foldSecureSession persists the login's secure_session when present and
-// otherwise clears it, so a stale one never lingers after a relogin.
-func foldSecureSession(out map[string]any) {
-	sec := ""
+// secureSessionFrom extracts the login's secure_session (login_info first,
+// then the top level).
+func secureSessionFrom(out map[string]any) string {
 	if li, ok := out["login_info"].(map[string]any); ok {
 		if s, ok := li["secure_session"].(string); ok && s != "" {
-			sec = s
+			return s
 		}
 	}
-	if sec == "" {
-		if s, ok := out["secure_session"].(string); ok {
-			sec = s
+	if s, ok := out["secure_session"].(string); ok {
+		return s
+	}
+	return ""
+}
+
+// setSessionCookies stores one login session under every name the client
+// uses: web_session is the server cookie the API actually reads, WebSession
+// is the local marker AuthStatus checks, and web_session_sec is the optional
+// secure companion (cleared when absent so a stale one never lingers).
+func setSessionCookies(sess, sec string) {
+	c := client()
+	before := c.cookies.all()
+	c.cookies.set(xhsWebSessionName, sess)
+	if sec != "" {
+		c.cookies.set(webSessionSecCookie, sec)
+	} else {
+		c.cookies.del(webSessionSecCookie)
+	}
+	loginCookieDelta(before)
+}
+
+// loginCookieDelta records which cookie names a login refreshed (names only,
+// never values) into the diagnostic ring.
+func loginCookieDelta(before map[string]string) {
+	after := client().cookies.all()
+	changed := make([]string, 0, len(after))
+	for k, v := range after {
+		if before[k] != v {
+			changed = append(changed, k)
 		}
 	}
-	client().cookies.set(webSessionSecCookie, sec)
+	sort.Strings(changed)
+	recordAuthDiag(authDiagEvent{Source: "login_cookies", ErrClass: "info", Err: strings.Join(changed, ",")})
 }
 
 // ---- phone + verify code login (web flow, wire aligned with the actively
@@ -590,7 +717,11 @@ func phoneSendCode(phone string, zone string) error {
 	}, phoneSignOpts())
 	if err != nil {
 		if isHttpAuthErr(err, status) {
-			return nil // 401-ish means "code throttled/flooded", treated as transient
+			// The web login throttles repeated send_code calls (daily quota or
+			// captcha gate). Reporting success here made the UI claim the SMS
+			// was sent while nothing arrived, so users retried and burned the
+			// remaining quota.
+			return fmt.Errorf("xhs: send code throttled (daily limit or captcha, http %d): %w", status, err)
 		}
 		return fmt.Errorf("xhs: send code: %w", err)
 	}
@@ -672,8 +803,7 @@ func phoneLogin(phone, code, zone string) error {
 	if sess == "" {
 		return errors.New("xhs: login code returned no session")
 	}
-	client().cookies.set(xhsWebSessionName, sess)
-	foldSecureSession(out)
+	setSessionCookies(sess, secureSessionFrom(out))
 	return nil
 }
 
@@ -693,8 +823,7 @@ func ensureGuestSession() {
 		return
 	}
 	if s, ok := out["session"].(string); ok && s != "" {
-		c.cookies.set(xhsWebSessionName, s)
-		foldSecureSession(out)
+		setSessionCookies(s, secureSessionFrom(out))
 		log.Printf("xhs: guest session ok")
 		c.opts.auth.mu.Lock()
 		c.opts.auth.status = authStatusGuest
@@ -731,6 +860,9 @@ func loadAuthInto(c *xhsClient) {
 	if len(f.Cookies) > 0 {
 		c.cookies.load(f.Cookies)
 		c.syncFromJar()
+	}
+	for _, name := range legacyCookies {
+		c.cookies.del(name) // old jars/other tools left non-browser cookies
 	}
 	a := c.opts.auth
 	a.mu.Lock()

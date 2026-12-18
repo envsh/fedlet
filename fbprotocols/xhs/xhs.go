@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -474,6 +475,41 @@ var (
 func isSessionErr(err error) bool {
 	return errors.Is(err, ErrNotLoggedIn) || isAuthRejectedText(err)
 }
+
+// humanWarmup replays what a person's browser does right after a successful
+// login: open the home page, linger, browse a page or two of the home feed,
+// then let the caller verify. Failures are logged and never block the login.
+func humanWarmup(c *xhsClient) {
+	if os.Getenv("XHS_DISABLE_WARMUP") != "" {
+		return
+	}
+	n := absorbHomepageFn(c)
+	logPrefix("login warmup: homepage cookies=%d", n)
+	humanPauseFn(1*time.Second, 3*time.Second)
+	for i := 0; i < 2; i++ {
+		if _, err := fetchHomefeedFn("homefeed_recommend"); err != nil {
+			logPrefix("login warmup: homefeed %d: %v", i+1, err)
+			return
+		}
+		if i == 0 {
+			humanPauseFn(2*time.Second, 6*time.Second)
+		}
+	}
+}
+
+// humanPauseFn is the random-delay seam: tests replace it to stay instant.
+var humanPauseFn = func(min, max time.Duration) {
+	if max <= min {
+		time.Sleep(min)
+		return
+	}
+	time.Sleep(min + time.Duration(rand.Int63n(int64(max-min))))
+}
+
+var (
+	absorbHomepageFn = absorbHomepage
+	fetchHomefeedFn  = FetchHomefeed
+)
 
 // ---- rate gate (mirrors bdtieba: 4s -> 8s -> 16s -> 20s cap) ----
 

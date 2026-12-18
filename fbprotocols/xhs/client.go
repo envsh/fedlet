@@ -32,9 +32,28 @@ const (
 	xhsBaseURL = "https://www.xiaohongshu.com"
 	xhsAPIHost = "https://edith.xiaohongshu.com"
 
-	// xhsWebSessionName is the local auth cookie written on successful login.
-	xhsWebSessionName = "WebSession"
+	// xhsWebSessionName is the server session cookie written on login; it is
+	// the only session name sent on the wire.
+	xhsWebSessionName = "web_session"
+	// legacyWebSessionAlias was a local-only duplicate of the session under a
+	// different case. It is never sent and is dropped when loading old jars.
+	legacyWebSessionAlias = "WebSession"
 )
+
+// legacyCookies are non-browser leftovers from older builds or other tools:
+// they are never sent and are dropped when a jar is loaded.
+var legacyCookies = []string{legacyWebSessionAlias, "last_web_session"}
+
+// isLegacyCookie reports whether name is a local leftover that must not be
+// sent on the wire.
+func isLegacyCookie(name string) bool {
+	for _, n := range legacyCookies {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
 
 // buildJSONBody serializes WITHOUT HTML escaping and keeps insertion order
 // (uses the ordered []kvParam). Matches json.dumps(ensure_ascii=False,
@@ -399,13 +418,21 @@ func newXHSClient(opts clientOptions) *xhsClient {
 		opts.auth = &authState{}
 	}
 	c := &xhsClient{
-		http:    &http.Client{Timeout: opts.timeout},
+		http: &http.Client{
+			Timeout: opts.timeout,
+			// A 3xx from the API is an anomaly (risk control or a login-page
+			// bounce); surface it instead of silently following it.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		opts:    opts,
 		cookies: newCookieStore(),
 	}
 	if d, err := tlsclient.FromEnv(tlsclient.Config{
 		Timeout:     opts.timeout,
 		HeaderOrder: xhsHeaderOrder,
+		NoRedirect:  true,
 	}); err != nil {
 		logPrefix("tls client unavailable, keeping default transport: %v", err)
 	} else if d != nil {
@@ -423,6 +450,9 @@ func (c *xhsClient) cookieHeader() string {
 	c.cookies.mu.RLock()
 	keys := make([]string, 0, len(c.cookies.m))
 	for k := range c.cookies.m {
+		if isLegacyCookie(k) {
+			continue // local marker only, never on the wire
+		}
 		keys = append(keys, k)
 	}
 	c.cookies.mu.RUnlock()
@@ -450,7 +480,9 @@ func (c *xhsClient) cookieHeaderFor(o signHeadersOptions) string {
 	exclude := map[string]bool{
 		xhsWebSessionName:   true,
 		webSessionSecCookie: true,
-		"web_session":       true,
+	}
+	for _, n := range legacyCookies {
+		exclude[n] = true
 	}
 	c.cookies.mu.RLock()
 	defer c.cookies.mu.RUnlock()
@@ -539,6 +571,13 @@ func (c *xhsClient) doSigned(o signHeadersOptions) (*http.Response, []byte, *sig
 		// renewed jar.
 		saveAuthFor(c)
 	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return resp, data, h, fmt.Errorf("xhs: redirect http %d -> %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if resp.StatusCode == http.StatusOK && len(bytes.TrimSpace(data)) == 0 {
+		return resp, data, h, fmt.Errorf("xhs: empty body (http %d, ct=%q, enc=%q)", resp.StatusCode,
+			resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"))
+	}
 	return resp, data, h, nil
 }
 
@@ -554,9 +593,9 @@ func dumpSignedReq(method, full string, h *signedHeaders, jar map[string]string)
 		}
 	}
 	logPrefix("S2 req %s %s%s", method, full, sb.String())
-	logPrefix("S2 cookies a1=%v webId=%v WebSession=%v web_session=%v gid=%v websectiga=%v (n=%d)",
+	logPrefix("S2 cookies a1=%v webId=%v web_session=%v web_session_sec=%v gid=%v websectiga=%v (n=%d)",
 		jar["a1"] != "", jar["webId"] != "", jar[xhsWebSessionName] != "",
-		jar["web_session"] != "", jar["gid"] != "", jar["websectiga"] != "", len(jar))
+		jar[webSessionSecCookie] != "", jar["gid"] != "", jar["websectiga"] != "", len(jar))
 }
 
 func dumpSignedResp(full string, resp *http.Response, data []byte) {
@@ -702,6 +741,9 @@ func float64AtNow() float64 {
 func decodeXHSPayload(raw []byte, status int) (map[string]any, int, error) {
 	if status != http.StatusOK {
 		return nil, status, fmt.Errorf("xhs: http %d %s", status, truncate(string(raw), 200))
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, status, fmt.Errorf("xhs: empty body (http %d)", status)
 	}
 	var env map[string]any
 	if err := json.Unmarshal(raw, &env); err != nil {
