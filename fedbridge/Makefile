@@ -1,5 +1,5 @@
 BINARY = main
-PROTO_TAGS = nowatchdog,gomuks,toxoverhttp,emailimap,outlookgraph,matrixlite,misskey,zhihu,bilibili,xhs
+PROTO_TAGS = curlrt,curlfp,nowatchdog,gomuks,toxoverhttp,emailimap,outlookgraph,matrixlite,misskey,zhihu,bilibili,xhs
 # noauth toutiao,weibo,coolapk,bdtieba(流量大),hongguo,
 TAGS = $(PROTO_TAGS)
 
@@ -67,6 +67,13 @@ ARMV7_SYSROOT_CFLAGS = --target=$(ARMV7_TRIPLE)$(ANDROID_API) \
 	--sysroot=$(NDK_DIR)/sysroot \
 	-isystem $(NDK_DIR)/sysroot/usr/include/$(ARMV7_TRIPLE_C)
 
+# static not used
+ARM64_VCPKG_CFLAGS = -I/opt/vcpkg/installed/arm64-android-release/include
+# ARM64_VCPKG_LDFLAGS = -lssl -lcrypto -lz -L/opt/vcpkg/installed/arm64-android-release/lib
+
+ARMV7_VCPKG_CFLAGS = -I/opt/vcpkg/installed/arm-neon-android/include
+# ARMV7_VCPKG_LDFLAGS = -lssl -lcrypto -lz -L/opt/vcpkg/installed/arm-neon-android/lib
+
 AARCH64_GCC_DIR = $(NDK_DIR)/toolchains/$(AARCH64_TRIPLE)-4.9/prebuilt/$(NDK_HOST)
 ARMV7_GCC_DIR   = $(NDK_DIR)/toolchains/$(ARMV7_TRIPLE_C)-4.9/prebuilt/$(NDK_HOST)
 
@@ -107,15 +114,15 @@ X86_64_SYSROOT_LDFLAGS = --target=$(X86_64_TRIPLE)$(ANDROID_API) \
 a64:
 	CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
 	CC=$(LLVM_DIR)/bin/clang \
-	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(AARCH64_SYSROOT_CFLAGS)" \
-	CGO_LDFLAGS="$(AARCH64_SYSROOT_LDFLAGS)" \
+	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(AARCH64_SYSROOT_CFLAGS) $(ARM64_VCPKG_CFLAGS) " \
+	CGO_LDFLAGS="$(AARCH64_SYSROOT_LDFLAGS)  $(ARM64_VCPKG_LDFLAGS) " \
 	go build -v -tags nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).arm64
 
 a32:
 	CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 \
 	CC=$(LLVM_DIR)/bin/clang \
-	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(ARMV7_SYSROOT_CFLAGS)" \
-	CGO_LDFLAGS="$(ARMV7_SYSROOT_LDFLAGS)" \
+	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(ARMV7_SYSROOT_CFLAGS) $(ARMV7_VCPKG_CFLAGS) " \
+	CGO_LDFLAGS="$(ARMV7_SYSROOT_LDFLAGS) $(ARMV7_VCPKG_LDFLAGS) " \
 	go build -v -tags nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).arm32
 
 d64:
