@@ -125,9 +125,9 @@ a32:
 	CGO_LDFLAGS="$(ARMV7_SYSROOT_LDFLAGS) $(ARMV7_VCPKG_LDFLAGS) " \
 	go build -v -tags curlrt,curlfp,nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).arm32
 
-d64:
-	CGO_ENABLED=1 GOOS=android GOARCH=amd64 \
+a64so:
+	CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
 	CC=$(LLVM_DIR)/bin/clang \
-	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(X86_64_SYSROOT_CFLAGS)" \
-	CGO_LDFLAGS="$(X86_64_SYSROOT_LDFLAGS)" \
-	go build -v -tags curlrt,curlfp,nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).d64
+	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(AARCH64_SYSROOT_CFLAGS) $(ARM64_VCPKG_CFLAGS) " \
+	CGO_LDFLAGS="$(AARCH64_SYSROOT_LDFLAGS)  $(ARM64_VCPKG_LDFLAGS) " \
+	go build -v -tags curlrt,curlfp,nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -buildmode=c-shared -o lib$(BINARY).arm64.so
