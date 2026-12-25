@@ -1,17 +1,16 @@
 // Package tlsclient exposes an optional browser-impersonating HTTP doer.
 //
 // Go's default transport has a distinctive TLS and HTTP/2 fingerprint. When
-// TLS_CLIENT is enabled this package hands requests to bogdanfinn/tls-client
-// with a real browser profile, so the wire fingerprint matches the User-Agent
-// and header set the caller sends. It is opt-in and generic: any protocol can
-// use it.
+// TLS_CLIENT is enabled this package hands requests to a browser-impersonating
+// backend (bogdanfinn/tls-client by default; curl-impersonate when built with
+// -tags curlfp), so the wire fingerprint matches the User-Agent and header set
+// the caller sends. It is opt-in and generic: any protocol can use it.
 package tlsclient
 
 import (
 	"compress/gzip"
 	"compress/zlib"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -19,9 +18,6 @@ import (
 	"time"
 
 	"github.com/andybalholm/brotli"
-	fhttp "github.com/bogdanfinn/fhttp"
-	tls_client "github.com/bogdanfinn/tls-client"
-	"github.com/bogdanfinn/tls-client/profiles"
 )
 
 // Doer is the net/http-shaped interface a protocol needs.
@@ -56,28 +52,7 @@ func FromEnv(cfg Config) (Doer, error) {
 	if cfg.Profile == "" {
 		cfg.Profile = "chrome_131"
 	}
-	profile, ok := profiles.MappedTLSClients[cfg.Profile]
-	if !ok {
-		return nil, fmt.Errorf("tlsclient: unknown profile %q", cfg.Profile)
-	}
-	opts := []tls_client.HttpClientOption{
-		tls_client.WithClientProfile(profile),
-		tls_client.WithRandomTLSExtensionOrder(),
-	}
-	if cfg.Timeout > 0 {
-		opts = append(opts, tls_client.WithTimeoutSeconds(int(cfg.Timeout/time.Second)))
-	}
-	if cfg.ProxyURL != "" {
-		opts = append(opts, tls_client.WithProxyUrl(cfg.ProxyURL))
-	}
-	c, err := tls_client.NewHttpClient(tls_client.NewNoopLogger(), opts...)
-	if err != nil {
-		return nil, fmt.Errorf("tlsclient: %w", err)
-	}
-	if cfg.NoRedirect || cfg.Redirect != nil {
-		c.SetFollowRedirect(false)
-	}
-	return &doer{client: c, headerOrder: cfg.HeaderOrder, jar: cfg.Jar, redirect: cfg.Redirect}, nil
+	return newDoer(cfg)
 }
 
 // EnvOn reports whether an environment switch is enabled (1/true/yes/on).
@@ -87,44 +62,6 @@ func EnvOn(name string) bool {
 		return true
 	}
 	return false
-}
-
-type doer struct {
-	client      tls_client.HttpClient
-	headerOrder []string
-	jar         http.CookieJar
-	redirect    func(req *http.Request, via []*http.Request) error
-}
-
-func (d *doer) CloseIdleConnections() { d.client.CloseIdleConnections() }
-
-func (d *doer) Do(req *http.Request) (*http.Response, error) {
-	if d.redirect != nil {
-		return followRedirects(d.roundTrip, d.redirect, req)
-	}
-	return d.roundTrip(req)
-}
-
-// roundTrip performs one request, applying the optional cookie jar.
-func (d *doer) roundTrip(req *http.Request) (*http.Response, error) {
-	if d.jar != nil {
-		for _, ck := range d.jar.Cookies(req.URL) {
-			req.AddCookie(ck)
-		}
-	}
-	fr, err := toFHTTP(req, d.headerOrder)
-	if err != nil {
-		return nil, err
-	}
-	fresp, err := d.client.Do(fr)
-	if err != nil {
-		return nil, err
-	}
-	resp := fromFHTTP(fresp, req)
-	if d.jar != nil {
-		d.jar.SetCookies(req.URL, resp.Cookies())
-	}
-	return resp, nil
 }
 
 // followRedirects reproduces net/http's CheckRedirect semantics on top of the
@@ -188,57 +125,24 @@ func nextRedirect(req *http.Request, resp *http.Response) (*http.Request, error)
 	return &next, nil
 }
 
-// toFHTTP converts a net/http request into the fhttp request the impersonating
-// client needs, pinning the regular-header order when one is configured.
-func toFHTTP(req *http.Request, order []string) (*fhttp.Request, error) {
-	fr, err := fhttp.NewRequest(req.Method, req.URL.String(), req.Body)
-	if err != nil {
-		return nil, err
-	}
-	fr.Host = req.Host
-	for k, vv := range req.Header {
-		fr.Header[k] = vv
-	}
-	if len(order) > 0 {
-		fr.Header[fhttp.HeaderOrderKey] = order
-	}
-	return fr, nil
-}
-
-// fromFHTTP converts the response back to net/http and undoes any
-// content-encoding the impersonating client did not decode itself.
-func fromFHTTP(fresp *fhttp.Response, req *http.Request) *http.Response {
-	return &http.Response{
-		Status:        fresp.Status,
-		StatusCode:    fresp.StatusCode,
-		Proto:         fresp.Proto,
-		ProtoMajor:    fresp.ProtoMajor,
-		ProtoMinor:    fresp.ProtoMinor,
-		Header:        http.Header(fresp.Header),
-		Body:          decodedBody(fresp),
-		ContentLength: fresp.ContentLength,
-		Request:       req,
-	}
-}
-
-// decodedBody wraps the response body according to Content-Encoding: fhttp,
-// unlike net/http's Transport, does not decode automatically.
-func decodedBody(resp *fhttp.Response) io.ReadCloser {
-	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
+// decodeBody wraps a body according to Content-Encoding. Some backends do not
+// decode automatically, so callers normalize here.
+func decodeBody(enc string, body io.ReadCloser) io.ReadCloser {
+	switch strings.ToLower(strings.TrimSpace(enc)) {
 	case "gzip":
-		zr, err := gzip.NewReader(resp.Body)
+		zr, err := gzip.NewReader(body)
 		if err != nil {
-			return resp.Body
+			return body
 		}
 		return zr
 	case "br":
-		return io.NopCloser(brotli.NewReader(resp.Body))
+		return io.NopCloser(brotli.NewReader(body))
 	case "deflate":
-		zr, err := zlib.NewReader(resp.Body)
+		zr, err := zlib.NewReader(body)
 		if err != nil {
-			return resp.Body
+			return body
 		}
 		return zr
 	}
-	return resp.Body
+	return body
 }

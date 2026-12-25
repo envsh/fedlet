@@ -1,5 +1,5 @@
 BINARY = main
-PROTO_TAGS = curlrt,curlfp,nowatchdog,gomuks,toxoverhttp,emailimap,outlookgraph,matrixlite,misskey,zhihu,bilibili,xhs
+PROTO_TAGS = nowatchdog,gomuks,toxoverhttp,emailimap,outlookgraph,matrixlite,misskey,zhihu,bilibili,xhs
 # noauth toutiao,weibo,coolapk,bdtieba(流量大),hongguo,
 TAGS = $(PROTO_TAGS)
 
@@ -25,26 +25,26 @@ all:
 	$(POST_BUILD)
 
 # about 30M
-nodht: TAGS := nodht,nopubsub,$(PROTO_TAGS)
+nodht: TAGS := curlrt,curlfp,nodht,nopubsub,$(PROTO_TAGS)
 nodht: all
 
 ### for envs node, supt dht and out sites, but no cbx
-4envs: TAGS := dht,nox11,tgbot,twibot,discord
+4envs: TAGS := curlrt,curlfp,dht,nox11,tgbot,twibot,discord
 4envs: all
 4envs:
 	mv main main.4envs
 
 # about 31M
 # with dht but no protos
-noproto: TAGS := nowatchdog
+noproto: TAGS := curlrt,curlfp,nowatchdog
 noproto: all
 
 # about 28M
-min: TAGS := nodht,nopubsub,nowatchdog
+min: TAGS := curlrt,curlfp,nodht,nopubsub,nowatchdog
 min: all
 
 # about 28M, with noauth proto
-min2: TAGS := nodht,nopubsub,nowatchdog,toutiao,weibo,coolapk,hongguo
+min2: TAGS := curlrt,curlfp,nodht,nopubsub,nowatchdog,toutiao,weibo,coolapk,hongguo
 min2: all
 
 NDK_DIR = /opt/android-ndk
@@ -116,18 +116,18 @@ a64:
 	CC=$(LLVM_DIR)/bin/clang \
 	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(AARCH64_SYSROOT_CFLAGS) $(ARM64_VCPKG_CFLAGS) " \
 	CGO_LDFLAGS="$(AARCH64_SYSROOT_LDFLAGS)  $(ARM64_VCPKG_LDFLAGS) " \
-	go build -v -tags nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).arm64
+	go build -v -tags curlrt,curlfp,nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).arm64
 
 a32:
 	CGO_ENABLED=1 GOOS=android GOARCH=arm GOARM=7 \
 	CC=$(LLVM_DIR)/bin/clang \
 	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(ARMV7_SYSROOT_CFLAGS) $(ARMV7_VCPKG_CFLAGS) " \
 	CGO_LDFLAGS="$(ARMV7_SYSROOT_LDFLAGS) $(ARMV7_VCPKG_LDFLAGS) " \
-	go build -v -tags nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).arm32
+	go build -v -tags curlrt,curlfp,nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).arm32
 
 d64:
 	CGO_ENABLED=1 GOOS=android GOARCH=amd64 \
 	CC=$(LLVM_DIR)/bin/clang \
 	CGO_CFLAGS="-isystem $(CURDIR)/android/include $(X86_64_SYSROOT_CFLAGS)" \
 	CGO_LDFLAGS="$(X86_64_SYSROOT_LDFLAGS)" \
-	go build -v -tags nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).d64
+	go build -v -tags curlrt,curlfp,nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).d64
