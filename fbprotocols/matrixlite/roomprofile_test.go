@@ -931,12 +931,20 @@ func TestPublishAlwaysIncludesRoomProfile(t *testing.T) {
 // hc must outlive the 30s /sync long poll, while the summary client must fail
 // fast; a single shared timeout cannot satisfy both.
 func TestSummaryClientTimeoutIsSeparate(t *testing.T) {
-	c := &Client{hc: &http.Client{Timeout: 67 * time.Second}, summaryClient: &http.Client{Timeout: summaryTimeout}}
-	if c.hc.Timeout <= 30*time.Second {
-		t.Errorf("hc timeout %v would abort a 30s long poll", c.hc.Timeout)
+	c := &Client{hc: newMatrixClient(67 * time.Second), summaryClient: newMatrixClient(summaryTimeout)}
+	hcPlain, ok := c.hc.(*http.Client)
+	if !ok {
+		t.Skip("TLS client enabled: timeouts are enforced inside tls-client")
 	}
-	if c.summaryClient.Timeout >= c.hc.Timeout {
-		t.Errorf("summary client should fail faster than hc, got %v", c.summaryClient.Timeout)
+	sumPlain, ok := c.summaryClient.(*http.Client)
+	if !ok {
+		t.Skip("TLS client enabled: timeouts are enforced inside tls-client")
+	}
+	if hcPlain.Timeout <= 30*time.Second {
+		t.Errorf("hc timeout %v would abort a 30s long poll", hcPlain.Timeout)
+	}
+	if sumPlain.Timeout >= hcPlain.Timeout {
+		t.Errorf("summary client should fail faster than hc, got %v", sumPlain.Timeout)
 	}
 }
 
@@ -961,8 +969,8 @@ func TestLoginOrRestoreBuildsSummaryClient(t *testing.T) {
 	if c.summaryClient == nil {
 		t.Fatal("restored client has no summaryClient")
 	}
-	if c.summaryClient.Timeout != summaryTimeout {
-		t.Errorf("summary timeout: got %v", c.summaryClient.Timeout)
+	if plain, ok := c.summaryClient.(*http.Client); ok && plain.Timeout != summaryTimeout {
+		t.Errorf("summary timeout: got %v", plain.Timeout)
 	}
 }
 
@@ -988,8 +996,8 @@ func TestClientFromTokenBuildsSummaryClient(t *testing.T) {
 	if c.summaryClient == nil {
 		t.Fatal("token client has no summaryClient; backfill would panic the worker")
 	}
-	if c.summaryClient.Timeout != summaryTimeout {
-		t.Errorf("summary timeout: got %v", c.summaryClient.Timeout)
+	if plain, ok := c.summaryClient.(*http.Client); ok && plain.Timeout != summaryTimeout {
+		t.Errorf("summary timeout: got %v", plain.Timeout)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 	"io"
 	"log"
 	"mime/multipart"
@@ -13,7 +14,18 @@ import (
 	"time"
 )
 
-var hc = &http.Client{Timeout: 67 * time.Second}
+var hc = newHTTPClient()
+
+// newHTTPClient returns the shared impersonating doer when TLS_CLIENT is on,
+// else the plain client.
+func newHTTPClient() tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Timeout: 67 * time.Second, Profile: "chrome_131"}); err != nil {
+		log.Printf("misskey: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
+	return &http.Client{Timeout: 67 * time.Second}
+}
 
 // misskeyFileName 规范上传文件名到 Misskey 合法名：
 // 剥路径、去空白；命中官方非法规则(空 / \ / .. / 长度>200 / "blob")则回退 "untitled"。
@@ -98,7 +110,12 @@ func apiPost(host, endpoint string, body, out any) error {
 	if err := json.NewEncoder(&buf).Encode(body); err != nil {
 		return fmt.Errorf("misskey: encode %s: %w", endpoint, err)
 	}
-	resp, err := hc.Post(url, "application/json", &buf)
+	req, err := http.NewRequest(http.MethodPost, url, &buf)
+	if err != nil {
+		return fmt.Errorf("misskey: build %s: %w", endpoint, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("misskey: %s: %w", endpoint, err)
 	}

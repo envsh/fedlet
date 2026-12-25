@@ -6,7 +6,9 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"sync"
@@ -42,7 +44,7 @@ type EioSession struct {
 	sid          string
 	pingInterval time.Duration
 	pingTimeout  time.Duration
-	hc           *http.Client
+	hc           tlsclient.Doer
 	ctx          context.Context
 	cancel       context.CancelFunc
 	mu           sync.Mutex
@@ -60,7 +62,12 @@ func newPollingURL(base, sid string) string {
 	return base + "?" + q.Encode()
 }
 
-func newHTTPClient(timeout time.Duration) *http.Client {
+func newHTTPClient(timeout time.Duration) tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Timeout: timeout, Profile: "chrome_131"}); err != nil {
+		log.Printf("irclounge: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
@@ -80,7 +87,12 @@ func DialEio(serverURL string) (*EioSession, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	hc := newHTTPClient(30 * time.Second)
-	resp, err := hc.Get(newPollingURL(u, ""))
+	req, err := http.NewRequest(http.MethodGet, newPollingURL(u, ""), nil)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("engine.io request: %w", err)
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("engine.io handshake: %w", err)

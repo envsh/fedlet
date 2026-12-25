@@ -3,7 +3,9 @@ package bdtieba
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 	"io"
+	"log"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -15,18 +17,31 @@ const (
 	mobileUA   = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"
 )
 
-// hc is the package-wide HTTP client shared by all requests. It keeps the
-// session cookies set by Baidu (IS_NEW_USER/TIEBAUID/BAIDUID) in an in-memory
-// jar and reuses persistent HTTP/2 connections, so each getFrsData/getPbData
-// call presents a consistent anonymous session instead of a fresh one.
-var hc = func() *http.Client {
+// bdtiebaJar keeps the Baidu session cookies (IS_NEW_USER/TIEBAUID/BAIDUID)
+// so each request presents the same anonymous session.
+var bdtiebaJar = func() http.CookieJar {
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		panic("bdtieba: cookiejar: " + err.Error())
 	}
+	return jar
+}()
+
+// hc is the package-wide HTTP doer shared by all requests: the shared
+// impersonating client when TLS_CLIENT is on (the adapter applies the same
+// cookie jar), else the plain HTTP/2 client with the jar.
+var hc = newHTTPClient()
+
+// newHTTPClient builds the shared doer.
+func newHTTPClient() tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Timeout: 15 * time.Second, Profile: "chrome_131", Jar: bdtiebaJar}); err != nil {
+		log.Printf("bdtieba: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
 	return &http.Client{
 		Timeout: 15 * time.Second,
-		Jar:     jar,
+		Jar:     bdtiebaJar,
 		Transport: &http.Transport{
 			ForceAttemptHTTP2:   true,
 			MaxIdleConnsPerHost: 4,
@@ -34,7 +49,7 @@ var hc = func() *http.Client {
 			TLSHandshakeTimeout: 10 * time.Second,
 		},
 	}
-}()
+}
 
 // getRaw is the shared request path: it blocks on the rate-limit gate, builds
 // the anonymous mobile-API request, performs it via hc (reusing the session

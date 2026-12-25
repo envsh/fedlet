@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 	"io"
 	"log"
 	"net/http"
@@ -50,7 +51,7 @@ type TiebaAuth struct {
 	stoken string
 	user   string
 	status string
-	hc     *http.Client
+	hc     tlsclient.Doer
 }
 
 // NewTiebaAuth loads any previously stored credential from

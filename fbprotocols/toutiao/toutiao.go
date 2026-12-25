@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/envsh/fedlet/fbprotocols/fbshared"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 )
 
 const (
@@ -45,8 +46,25 @@ var (
 	newsInt time.Duration
 )
 
-// hc is the anonymous HTTP client shared by both feeds.
-var hc = &http.Client{Timeout: 20 * time.Second}
+// hc is the anonymous HTTP client shared by both feeds. TLS_CLIENT=1
+// swaps in a browser-impersonating doer (shared env, no protocol-specific
+// variables).
+var hc = newHTTPClient()
+
+// newHTTPClient builds the package doer: plain net/http by default, the
+// shared impersonating client when TLS_CLIENT is enabled.
+func newHTTPClient() tlsclient.Doer {
+	var d tlsclient.Doer = &http.Client{Timeout: 20 * time.Second}
+	if tc, err := tlsclient.FromEnv(tlsclient.Config{
+		Timeout: 20 * time.Second,
+		Profile: "chrome_131",
+	}); err != nil {
+		log.Printf("toutiao: tls client unavailable: %v", err)
+	} else if tc != nil {
+		d = tc
+	}
+	return d
+}
 
 func SetPublishInfo(pubfn func(any) error) {
 	pubfn_ = pubfn

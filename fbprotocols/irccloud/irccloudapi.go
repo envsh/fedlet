@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 	"io"
 	"log"
 	"net/http"
@@ -41,12 +42,12 @@ type ServerParams struct {
 }
 
 type Client struct {
-	hc      *http.Client
+	hc      tlsclient.Doer
 	baseURL string
 }
 
 func NewClient() *Client {
-	return &Client{
+	c := &Client{
 		hc: &http.Client{
 			Transport: &http.Transport{
 				DisableKeepAlives:   true,
@@ -55,6 +56,12 @@ func NewClient() *Client {
 		},
 		baseURL: "https://www.irccloud.com",
 	}
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Profile: "chrome_131"}); err != nil {
+		log.Printf("irccloud: tls client unavailable: %v", err)
+	} else if d != nil {
+		c.hc = d
+	}
+	return c
 }
 
 func (c *Client) SetBaseURL(u string) {

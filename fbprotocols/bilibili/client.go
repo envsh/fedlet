@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 	"io"
 	"log"
 	"net/http"
@@ -123,14 +124,25 @@ var jar = newCookieStore()
 
 // biliClient is the stateless HTTP client the endpoints use (cookie jar is
 // global, matching the zhihu/xhs single-session model).
-var hc = &http.Client{
-	Timeout: 30 * time.Second,
-	Transport: &http.Transport{
-		ForceAttemptHTTP2:   true,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     90 * time.Second,
-		TLSHandshakeTimeout: 10 * time.Second,
-	},
+var hc = newHTTPClient()
+
+// newHTTPClient returns the shared impersonating doer when TLS_CLIENT is on,
+// else the plain HTTP/2 client.
+func newHTTPClient() tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Timeout: 30 * time.Second, Profile: "chrome_131"}); err != nil {
+		log.Printf("bilibili: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			ForceAttemptHTTP2:   true,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     90 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+		},
+	}
 }
 
 // envResp is the {code,message,data} envelope bilibili JSON APIs use.

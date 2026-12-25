@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 )
 
 const (
@@ -52,33 +54,23 @@ func looksHTML(b []byte) bool {
 // hc is the package-wide HTTP client. It keeps no cookie jar: cookies are
 // injected explicitly per request from webSession so the d_c0 used in the
 // signature always matches the one sent to the server.
-var hc = func() *http.Client {
+var hc = newHTTPClient()
+
+// newHTTPClient builds the package doer: the shared impersonating client when
+// TLS_CLIENT is on (it delegates redirects to the same hook), else net/http.
+func newHTTPClient() tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{
+		Timeout:  30 * time.Second,
+		Profile:  "chrome_131",
+		Redirect: zhihuCheckRedirect,
+	}); err != nil {
+		log.Printf("zhihu: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
 	return &http.Client{
-		Timeout: 30 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			prev := req.Response
-			if prev != nil {
-				log.Printf("zhihu: redirect %s %s -> %d Location=%s Set-Cookie=[%s]",
-					prev.Request.Method, prev.Request.URL.String(), prev.StatusCode,
-					prev.Header.Get("Location"), setCookieNames(prev.Header))
-				sess.captureCookies(prev.Header)
-				// The anti-bot hop: /signin 3xx → /account/unhuman (human
-				// verification). It finally lands on a 200 page, so the final
-				// status alone cannot gate it — record the first hit instead.
-				if loc := prev.Header.Get("Location"); strings.Contains(loc, "account/unhuman") {
-					sess.mu.Lock()
-					if sess.qrGate == 0 {
-						sess.qrGate = prev.StatusCode
-						sess.qrRiskURL = loc
-					}
-					sess.mu.Unlock()
-				}
-			}
-			if len(via) >= 10 {
-				return errors.New("zhihu: too many redirects")
-			}
-			return nil
-		},
+		Timeout:       30 * time.Second,
+		CheckRedirect: zhihuCheckRedirect,
 		Transport: &http.Transport{
 			ForceAttemptHTTP2:   true,
 			MaxIdleConnsPerHost: 4,
@@ -86,7 +78,34 @@ var hc = func() *http.Client {
 			TLSHandshakeTimeout: 10 * time.Second,
 		},
 	}
-}()
+}
+
+// zhihuCheckRedirect logs and captures every redirect hop (the anti-bot hop
+// /signin 3xx → /account/unhuman is recorded here).
+func zhihuCheckRedirect(req *http.Request, via []*http.Request) error {
+	prev := req.Response
+	if prev != nil {
+		log.Printf("zhihu: redirect %s %s -> %d Location=%s Set-Cookie=[%s]",
+			prev.Request.Method, prev.Request.URL.String(), prev.StatusCode,
+			prev.Header.Get("Location"), setCookieNames(prev.Header))
+		sess.captureCookies(prev.Header)
+		// The anti-bot hop: /signin 3xx → /account/unhuman (human
+		// verification). It finally lands on a 200 page, so the final
+		// status alone cannot gate it — record the first hit instead.
+		if loc := prev.Header.Get("Location"); strings.Contains(loc, "account/unhuman") {
+			sess.mu.Lock()
+			if sess.qrGate == 0 {
+				sess.qrGate = prev.StatusCode
+				sess.qrRiskURL = loc
+			}
+			sess.mu.Unlock()
+		}
+	}
+	if len(via) >= 10 {
+		return errors.New("zhihu: too many redirects")
+	}
+	return nil
+}
 
 func setCookieNames(h http.Header) string {
 	var names []string

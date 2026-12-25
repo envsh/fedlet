@@ -20,7 +20,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -78,6 +80,22 @@ func FetchHotBoard() ([]HotBoardItem, error) {
 	return resp.Items, nil
 }
 
+// hc is the board HTTP doer: TLS_CLIENT=1 swaps in the shared
+// impersonating client. The UA is iPhone Safari, so the default profile is the
+// matching iOS Safari one.
+var hc = newHTTPClient()
+
+// newHTTPClient returns the shared impersonating doer when TLS_CLIENT is on,
+// else http.DefaultClient.
+func newHTTPClient() tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Timeout: hotBoardTimeout, Profile: "safari_ios_17_0"}); err != nil {
+		log.Printf("hongguo: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
+	return http.DefaultClient
+}
+
 func fetchHTML() ([]byte, error) {
 	addr := hotBoardScheme + "://" + hotBoardHost + "/category/" + hotBoardCategory
 	ctx, cancel := context.WithTimeout(context.Background(), hotBoardTimeout)
@@ -89,7 +107,7 @@ func fetchHTML() ([]byte, error) {
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("hongguo: get %s: %w", addr, err)
 	}

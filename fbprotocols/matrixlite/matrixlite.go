@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,13 +241,9 @@ func pollLoop(baseURL, token, user, password string) {
 
 func loginOrRestore(baseURL, token, user, password string, state *State) (*Client, error) {
 	c := &Client{
-		baseURL: baseURL,
-		hc: &http.Client{
-			Transport: &http.Transport{
-				DisableKeepAlives: true,
-			},
-		},
-		summaryClient: &http.Client{Timeout: summaryTimeout},
+		baseURL:       baseURL,
+		hc:            newMatrixClient(0),
+		summaryClient: newMatrixClient(summaryTimeout),
 	}
 
 	if token == "" && state.LoginToken != "" {

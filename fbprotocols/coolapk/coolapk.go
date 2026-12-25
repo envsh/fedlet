@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/envsh/fedlet/fbprotocols/fbshared"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 )
 
 const (
@@ -43,7 +44,19 @@ var (
 	newsInt time.Duration
 )
 
-var hc = &http.Client{Timeout: 20 * time.Second}
+var hc = newHTTPClient()
+
+// newHTTPClient returns the shared impersonating doer when TLS_CLIENT is on,
+// else the plain client. The CoolMarket UA is an Android app, so the default
+// profile is the matching OkHttp/Android one.
+func newHTTPClient() tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Timeout: 20 * time.Second, Profile: "okhttp4_android_10"}); err != nil {
+		log.Printf("coolapk: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
+	return &http.Client{Timeout: 20 * time.Second}
+}
 
 func SetPublishInfo(pubfn func(any) error) { pubfn_ = pubfn }
 

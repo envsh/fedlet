@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/envsh/fedlet/fbprotocols/fbshared"
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 	"github.com/gorilla/websocket"
 )
 
@@ -38,7 +39,7 @@ var (
 	authToken      string
 	imageAuthToken string
 
-	gomuksHTTPClient = &http.Client{Timeout: 67 * time.Second}
+	gomuksHTTPClient = newHTTPClient()
 	gomuksDialer     = &websocket.Dialer{HandshakeTimeout: 10 * time.Second, NetDialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext}
 	writeMu          sync.Mutex
 
@@ -574,7 +575,11 @@ func DownloadMedia(mxcURL string) (io.ReadCloser, string, error) {
 	if tok != "" {
 		u += "&image_auth=" + url.QueryEscape(tok)
 	}
-	resp, err := gomuksHTTPClient.Get(u)
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("gomuks: %w", err)
+	}
+	resp, err := gomuksHTTPClient.Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("gomuks: %w", err)
 	}
@@ -917,4 +922,15 @@ func attachTypeForMsgType(mt string) string {
 		return fbshared.AttachSticker
 	}
 	return ""
+}
+
+// newHTTPClient returns the shared impersonating doer when TLS_CLIENT is on,
+// else the plain client.
+func newHTTPClient() tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Timeout: 67 * time.Second, Profile: "chrome_131"}); err != nil {
+		log.Printf("gomuks: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
+	return &http.Client{Timeout: 67 * time.Second}
 }

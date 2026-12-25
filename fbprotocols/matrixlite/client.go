@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/envsh/fedlet/fbprotocols/fbshared"
+
+	"github.com/envsh/fedlet/fbprotocols/tlsclient"
 )
 
 const slidingSyncEndpoint = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
@@ -29,11 +31,11 @@ type Client struct {
 	slidingPos   string
 	useSliding   bool
 	txnID        int64
-	hc           *http.Client
+	hc           tlsclient.Doer
 	// summaryClient is separate from hc on purpose: hc keeps a 67s timeout so
 	// the 30s /sync long poll is never aborted, but a room summary should fail
 	// fast instead of hanging the worker for a minute.
-	summaryClient *http.Client
+	summaryClient tlsclient.Doer
 }
 
 func Login(server, user, password string) (*Client, error) {
@@ -42,14 +44,9 @@ func Login(server, user, password string) (*Client, error) {
 
 func LoginWithDeviceID(server, user, password, deviceID string) (*Client, error) {
 	c := &Client{
-		baseURL: server,
-		hc: &http.Client{
-			Transport: &http.Transport{
-				DisableKeepAlives: true,
-			},
-			Timeout: 67 * time.Second,
-		},
-		summaryClient: &http.Client{Timeout: summaryTimeout},
+		baseURL:       server,
+		hc:            newMatrixClient(67 * time.Second),
+		summaryClient: newMatrixClient(summaryTimeout),
 	}
 
 	if err := c.doLogin(user, password, deviceID); err != nil {
@@ -62,15 +59,10 @@ func LoginWithDeviceID(server, user, password, deviceID string) (*Client, error)
 
 func ClientFromToken(baseURL, accessToken string) (*Client, error) {
 	c := &Client{
-		baseURL:     baseURL,
-		accessToken: accessToken,
-		hc: &http.Client{
-			Transport: &http.Transport{
-				DisableKeepAlives: true,
-			},
-			Timeout: 67 * time.Second,
-		},
-		summaryClient: &http.Client{Timeout: summaryTimeout},
+		baseURL:       baseURL,
+		accessToken:   accessToken,
+		hc:            newMatrixClient(67 * time.Second),
+		summaryClient: newMatrixClient(summaryTimeout),
 	}
 	c.detectSlidingSync()
 	if _, err := c.whoami(); err != nil {
@@ -538,7 +530,7 @@ var (
 	ErrSessionInvalidated = errors.New("matrixlite: session invalidated")
 	ErrUserDeactivated    = errors.New("matrixlite: user deactivated")
 
-	wellKnownHC         *http.Client
+	wellKnownHC         tlsclient.Doer
 	prevNormalNextBatch string
 )
 
@@ -590,11 +582,25 @@ func compactSyncDiff(prev, curr string) string {
 	return fmt.Sprintf("%s %+d", label, cv-pv)
 }
 
-func getWellKnownHC() *http.Client {
+func getWellKnownHC() tlsclient.Doer {
 	if wellKnownHC != nil {
 		return wellKnownHC
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	return newMatrixClient(10 * time.Second)
+}
+
+// newMatrixClient returns the shared impersonating doer when TLS_CLIENT is on,
+// else a plain client with the same timeout and keep-alive settings.
+func newMatrixClient(timeout time.Duration) tlsclient.Doer {
+	if d, err := tlsclient.FromEnv(tlsclient.Config{Timeout: timeout, Profile: "chrome_131"}); err != nil {
+		log.Printf("matrixlite: tls client unavailable: %v", err)
+	} else if d != nil {
+		return d
+	}
+	return &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true},
+		Timeout:   timeout,
+	}
 }
 
 type wellKnownResp struct {
@@ -629,7 +635,11 @@ func DiscoverBaseURL(input string) (string, error) {
 func fetchWellKnown(host string) (string, error) {
 	u := "https://" + host + "/.well-known/matrix/client"
 	hc := getWellKnownHC()
-	resp, err := hc.Get(u)
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return "", fmt.Errorf("well-known: build request: %w", err)
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("well-known: %w for %s: %w", ErrWellKnownNetwork, host, err)
 	}
