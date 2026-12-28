@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -22,6 +23,9 @@ import (
 	"github.com/envsh/libp2px/unicntv"
 	"github.com/libp2p/go-libp2p/core/network"
 )
+
+//go:embed unicntv.html
+var unicntvHTML string
 
 const (
 	unicntvMaxDMHistory  = 200
@@ -147,11 +151,16 @@ func init() {
 	p2put.MustRegisterAbsProtocol(unicntv.ProtocolDM, handleUnicntvDMStream)
 	p2put.MustRegisterAbsProtocol(unicntv.ProtocolFile, handleUnicntvFileStream)
 
+	http.HandleFunc("/fedlet/unicntv", handleUnicntvPage)
 	http.HandleFunc("/api/unicntv/dm", handleUnicntvDM)
 	http.HandleFunc("/api/unicntv/files", handleUnicntvFiles)
 	http.HandleFunc("/api/unicntv/files/download", handleUnicntvFileDownload)
 	http.HandleFunc("/api/unicntv/files/fetch", handleUnicntvFileFetch)
 	http.HandleFunc("/api/unicntv/files/announce", handleUnicntvFileAnnounce)
+}
+
+func handleUnicntvPage(w http.ResponseWriter, r *http.Request) {
+	serveAsset(w, "unicntv.html", unicntvHTML, "text/html; charset=utf-8")
 }
 
 func openUnicntvStream(ctx context.Context, peerID, protoID string) (unicntv.Stream, error) {

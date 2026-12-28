@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unicntv - Fedlet</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
+h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
+h2{display:inline-block;vertical-align:middle;color:#58a6ff;font-size:13px;font-weight:600;margin:0 8px 6px 0}
+.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
+.tabs{display:block;margin-bottom:20px}
+.tab{display:inline-block;margin-right:4px;margin-bottom:4px;padding:8px 16px;background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;cursor:pointer;font-size:13px}
+.tab:hover{background:#30363d}
+.tab.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
+input,textarea{padding:6px 8px;margin:4px 6px 4px 0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px}
+button{padding:6px 14px;margin:4px 6px 4px 0;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer;font-size:13px;vertical-align:middle}
+button:hover{background:#388bfd}
+button.gray{background:#21262d;border:1px solid #30363d;color:#c9d1d9}
+button.red{background:#da3633}
+pre{white-space:pre-wrap;word-wrap:break-word;word-break:break-all;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;margin-top:8px;max-height:320px;overflow:auto;font-size:12px}
+table.list{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}
+table.list th{text-align:left;padding:4px 10px 4px 0;color:#8b949e;font-weight:400;border-bottom:1px solid #21262d}
+table.list td{padding:4px 10px 4px 0;border-bottom:1px solid #21262d;font-family:'SF Mono','Consolas','Liberation Mono',monospace;word-wrap:break-word;word-break:break-all}
+a{color:#58a6ff;text-decoration:none}
+a:hover{text-decoration:underline}
+.hint{color:#8b949e;font-size:12px}
+.err{color:#f85149}
+.row{margin:4px 0}
+.chat-log{min-height:120px;max-height:360px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;margin-top:8px;font-size:13px}
+.chat-log div{margin:2px 0;word-wrap:break-word;word-break:break-all}
+@media (max-width:600px){
+  body{padding:10px}
+  h1{font-size:18px;margin-bottom:12px}
+  .card{padding:12px;margin-bottom:12px}
+  .tab{padding:6px 10px;font-size:12px}
+  input,select,textarea{max-width:100%}
+  button{margin:2px 4px 2px 0}
+  pre{max-height:240px}
+}
+</style>
+</head>
+<body>
+<h1>Unicntv</h1>
+<div id="fedlet-nav"></div>
+<script src="/fedlet/nav.js" defer></script>
+
+<div class="tabs">
+  <div class="tab active" data-tab="conn" onclick="showTab('conn')">连接</div>
+  <div class="tab" data-tab="chat" onclick="showTab('chat')">公共聊天</div>
+  <div class="tab" data-tab="dm" onclick="showTab('dm')">私聊</div>
+  <div class="tab" data-tab="files" onclick="showTab('files')">文件</div>
+</div>
+
+<div id="page-msg" class="err" style="margin-bottom:12px"></div>
+
+<div id="pane-conn">
+  <div class="card">
+    <h2>节点</h2>
+    <button onclick="loadConn()" title="刷新节点与连接">刷新</button>
+    <pre id="conn-board">加载中...</pre>
+    <pre id="conn-list"></pre>
+  </div>
+  <div class="card">
+    <h2>拨号</h2>
+    <div class="row">
+      <input id="dial-maddr" type="text" size="70" placeholder="/ip4/127.0.0.1/tcp/4001/p2p/12D3KooW...">
+      <button onclick="dialMultiaddr()" title="按完整 multiaddr 拨号">拨号 multiaddr</button>
+    </div>
+    <div class="row">
+      <input id="dial-peer" type="text" size="52" placeholder="peer_id">
+      <input id="dial-addrs" type="text" size="46" placeholder="/ip4/.../tcp/...,/ip4/.../tcp/...">
+      <button onclick="dialPeer()" title="按 peer_id 与地址拨号">拨号 peer</button>
+    </div>
+    <div class="row">
+      <input id="dial-timeout" type="text" size="6" value="10000">
+      <span class="hint">timeout_ms，可选 1000-30000</span>
+    </div>
+    <pre id="dial-out"></pre>
+  </div>
+</div>
+
+<div id="pane-chat" style="display:none">
+  <div class="card">
+    <h2>公共聊天 <span class="hint" id="chat-status">topic=universal-connectivity</span></h2>
+    <div id="chat-log" class="chat-log"></div>
+    <div class="row">
+      <input id="chat-input" type="text" size="60" placeholder="消息">
+      <button onclick="sendChat()" title="发送到公共聊天">发送</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>文件公告 <span class="hint">topic=universal-connectivity-file</span></h2>
+    <div id="file-announces" class="hint">无公告</div>
+  </div>
+</div>
+
+<div id="pane-dm" style="display:none">
+  <div class="card">
+    <h2>私聊</h2>
+    <div class="row">
+      <input id="dm-peer" type="text" size="52" placeholder="peer_id">
+      <button onclick="loadDM()" title="刷新私聊消息">刷新</button>
+    </div>
+    <pre id="dm-log">无消息</pre>
+    <div class="row">
+      <input id="dm-input" type="text" size="60" placeholder="消息">
+      <button onclick="sendDM()" title="发送私聊">发送</button>
+    </div>
+  </div>
+</div>
+
+<div id="pane-files" style="display:none">
+  <div class="card">
+    <h2>文件</h2>
+    <div class="row">
+      <input id="files-upload" type="file">
+      <button onclick="uploadFile()" title="上传文件">上传</button>
+      <span id="upload-progress" class="hint"></span>
+    </div>
+    <div class="row">
+      <button class="gray" onclick="loadFiles()" title="刷新文件列表">刷新列表</button>
+    </div>
+    <div id="files-list" class="hint">未加载</div>
+  </div>
+  <div class="card">
+    <h2>拉取远端文件</h2>
+    <div class="row">
+      <input id="fetch-peer" type="text" size="52" placeholder="peer_id">
+      <input id="fetch-id" type="text" size="40" placeholder="file_id">
+      <button onclick="fetchFile()" title="按 peer_id 与 file_id 拉取">拉取</button>
+    </div>
+    <pre id="files-msg"></pre>
+  </div>
+</div>
+
+<script>
+function $(id){ return document.getElementById(id); }
+function trim(s){ return String(s==null?'':s).replace(/^\s+|\s+$/g,''); }
+function esc(s){
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function showMsg(msg){
+  var el=$('page-msg');
+  el.innerHTML=msg?esc(msg):'';
+}
+function showTab(name){
+  var tabs=document.querySelectorAll('.tab');
+  for(var i=0;i<tabs.length;i++){
+    var tab=tabs[i];
+    if(tab.getAttribute('data-tab')===name) tab.className='tab active'; else tab.className='tab';
+  }
+  var panes=['conn','chat','dm','files'];
+  for(var j=0;j<panes.length;j++){
+    var pane=$('pane-'+panes[j]);
+    if(pane) pane.style.display=(panes[j]===name)?'':'none';
+  }
+}
+function request(method,url,body,headers,cb){
+  var xhr=new XMLHttpRequest();
+  xhr.open(method,url,true);
+  if(headers){
+    for(var k in headers){
+      if(headers.hasOwnProperty(k)) xhr.setRequestHeader(k,headers[k]);
+    }
+  }
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    var data=null,err=null;
+    var text=xhr.responseText||'';
+    if(text){ try{ data=JSON.parse(text); }catch(e){ data=text; } }
+    if(xhr.status<200||xhr.status>=300){
+      if(data&&data.error) err=data.error;
+      else if(typeof data==='string'&&data) err=data;
+      else err='HTTP '+xhr.status;
+    }
+    cb(err,data,xhr.status);
+  };
+  xhr.onerror=function(){ cb('network error',null,0); };
+  xhr.send(body||null);
+}
+function getJSON(url,cb){ request('GET',url,null,null,cb); }
+function postJSON(url,obj,cb){
+  request('POST',url,JSON.stringify(obj||{}),{'Content-Type':'application/json','X-Unicntv':'1'},cb);
+}
+
+// ---- connection ----
+function loadConn(){
+  getJSON('/p2pin/board',function(err,d){
+    if(err){ $('conn-board').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    $('conn-board').innerHTML=esc(JSON.stringify(d,null,2));
+  });
+  getJSON('/p2pin/conns',function(err,d){
+    if(err){ $('conn-list').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    $('conn-list').innerHTML=esc(JSON.stringify(d,null,2));
+  });
+}
+function dialResult(err,d){
+  if(err){ $('dial-out').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+  $('dial-out').innerHTML=esc(JSON.stringify(d,null,2));
+  showMsg('');
+  loadConn();
+}
+function dialMultiaddr(){
+  var maddr=trim($('dial-maddr').value);
+  if(!maddr){ showMsg('请输入 multiaddr'); return; }
+  var body={multiaddr:maddr};
+  var t=parseInt($('dial-timeout').value,10);
+  if(t>0) body.timeout_ms=t;
+  postJSON('/p2pin/dial',body,dialResult);
+}
+function dialPeer(){
+  var peer=trim($('dial-peer').value);
+  if(!peer){ showMsg('请输入 peer_id'); return; }
+  var raw=trim($('dial-addrs').value);
+  var addrs=[];
+  if(raw){
+    var parts=raw.split(',');
+    for(var i=0;i<parts.length;i++){
+      var a=trim(parts[i]);
+      if(a) addrs.push(a);
+    }
+  }
+  var body={peer_id:peer,addrs:addrs};
+  var t=parseInt($('dial-timeout').value,10);
+  if(t>0) body.timeout_ms=t;
+  postJSON('/p2pin/dial',body,dialResult);
+}
+
+// ---- public chat + events ----
+var chatAfter=0;
+var chatSeen={};
+var eventBusy=false;
+function addChatLine(tag,text){
+  var log=$('chat-log');
+  var div=document.createElement('div');
+  div.innerHTML='<span class="hint">'+esc(tag)+'</span> '+esc(text);
+  log.appendChild(div);
+  while(log.childNodes.length>300) log.removeChild(log.firstChild);
+  log.scrollTop=log.scrollHeight;
+}
+function noteFileAnnounce(from,id){
+  var box=$('file-announces');
+  if(box.getAttribute('data-empty')!=='0'){
+    box.innerHTML='';
+    box.setAttribute('data-empty','0');
+  }
+  var div=document.createElement('div');
+  div.className='row';
+  var span=document.createElement('span');
+  span.className='hint';
+  span.appendChild(document.createTextNode(from+' '));
+  div.appendChild(span);
+  var code=document.createElement('code');
+  code.appendChild(document.createTextNode(id));
+  div.appendChild(code);
+  var btn=document.createElement('button');
+  btn.className='gray';
+  btn.appendChild(document.createTextNode('填入拉取'));
+  btn.onclick=(function(peer,fileID){
+    return function(){
+      $('fetch-peer').value=peer;
+      $('fetch-id').value=fileID;
+      showTab('files');
+    };
+  })(from,id);
+  div.appendChild(document.createTextNode(' '));
+  div.appendChild(btn);
+  box.appendChild(div);
+}
+function handleEvent(ev){
+  if(!ev||typeof ev!=='object') return;
+  if(ev.event==='timeout') return;
+  var eid=ev.event_id||0;
+  if(eid>chatAfter) chatAfter=eid;
+  var typ=ev.Type||ev.type||'';
+  if(typ!=='pubsub') return;
+  var topic=ev.Topic||ev.topic||'';
+  var val=ev.Value||ev.value||{};
+  var data=val.data||'';
+  var from=val.from||'';
+  var seq=val.seqno||'';
+  var tag=from?from.slice(-7):'?';
+  if(topic==='universal-connectivity'){
+    if(seq){
+      var key=from+':'+seq;
+      if(chatSeen[key]) return;
+      chatSeen[key]=true;
+    }
+    addChatLine(tag,data);
+  }else if(topic==='universal-connectivity-file'){
+    noteFileAnnounce(tag,data);
+  }
+}
+function pollEvents(){
+  if(eventBusy) return;
+  eventBusy=true;
+  var xhr=new XMLHttpRequest();
+  var url='/p2pin/events?topic=universal-connectivity,universal-connectivity-file';
+  if(chatAfter>0) url+='&after='+chatAfter;
+  xhr.open('GET',url,true);
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    eventBusy=false;
+    if(xhr.status<200||xhr.status>=300){
+      $('chat-status').innerHTML='事件流错误 HTTP '+xhr.status;
+      setTimeout(pollEvents,2000);
+      return;
+    }
+    var lines=(xhr.responseText||'').split('\n');
+    for(var i=0;i<lines.length;i++){
+      var line=trim(lines[i]);
+      if(!line) continue;
+      try{ handleEvent(JSON.parse(line)); }catch(e){}
+    }
+    $('chat-status').innerHTML='topic=universal-connectivity（监听中）';
+    setTimeout(pollEvents,200);
+  };
+  xhr.onerror=function(){
+    eventBusy=false;
+    $('chat-status').innerHTML='事件流连接断开，重试中...';
+    setTimeout(pollEvents,2000);
+  };
+  xhr.send(null);
+}
+function sendChat(){
+  var input=$('chat-input');
+  var text=input.value;
+  if(!text) return;
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/p2pin/send?topic=universal-connectivity',true);
+  xhr.setRequestHeader('Content-Type','text/plain; charset=utf-8');
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    if(xhr.status<200||xhr.status>=300){
+      var msg=xhr.responseText||('HTTP '+xhr.status);
+      showMsg('发送失败: '+msg);
+      return;
+    }
+    input.value='';
+    showMsg('');
+  };
+  xhr.onerror=function(){ showMsg('发送失败: network error'); };
+  xhr.send(text);
+}
+
+// ---- direct messages ----
+var dmTimer=null;
+function fmtTime(ms){
+  if(!ms) return '';
+  var d=new Date(ms);
+  if(isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString();
+}
+function loadDM(){
+  var peer=trim($('dm-peer').value);
+  if(!peer){ $('dm-log').innerHTML='无消息'; return; }
+  getJSON('/api/unicntv/dm?peer_id='+encodeURIComponent(peer),function(err,d){
+    if(err){ $('dm-log').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    var msgs=(d&&d.messages)||[];
+    var out=[];
+    for(var i=0;i<msgs.length;i++){
+      var m=msgs[i];
+      var who=m.self?'我':(m.from?m.from.slice(-7):'?');
+      out.push('<div><span class="hint">'+esc(who)+' '+esc(fmtTime(m.ts))+'</span> '+esc(m.content)+'</div>');
+    }
+    $('dm-log').innerHTML=out.length?out.join(''):'无消息';
+  });
+}
+function sendDM(){
+  var peer=trim($('dm-peer').value);
+  var input=$('dm-input');
+  var content=input.value;
+  if(!peer||!content){ showMsg('需要 peer_id 和消息内容'); return; }
+  postJSON('/api/unicntv/dm',{peer_id:peer,content:content},function(err,d){
+    if(err){ showMsg('私聊失败: '+err); return; }
+    input.value='';
+    showMsg('');
+    loadDM();
+  });
+}
+
+// ---- files ----
+function loadFiles(){
+  getJSON('/api/unicntv/files',function(err,d){
+    if(err){ $('files-list').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    var files=(d&&d.files)||[];
+    var box=$('files-list');
+    box.innerHTML='';
+    if(!files.length){ box.innerHTML='无文件'; return; }
+    var table=document.createElement('table');
+    table.className='list';
+    var head=document.createElement('tr');
+    var hs=['id','名称','大小','目录','操作'];
+    for(var h=0;h<hs.length;h++){
+      var th=document.createElement('th');
+      th.appendChild(document.createTextNode(hs[h]));
+      head.appendChild(th);
+    }
+    table.appendChild(head);
+    for(var i=0;i<files.length;i++){
+      var f=files[i];
+      var tr=document.createElement('tr');
+      var vals=[f.id||'',f.name||'',String(f.size==null?'':f.size),f.dir||''];
+      for(var j=0;j<vals.length;j++){
+        var td=document.createElement('td');
+        td.appendChild(document.createTextNode(vals[j]));
+        tr.appendChild(td);
+      }
+      var ops=document.createElement('td');
+      var a=document.createElement('a');
+      a.href='/api/unicntv/files/download?id='+encodeURIComponent(f.id||'');
+      a.target='_blank';
+      a.appendChild(document.createTextNode('下载'));
+      ops.appendChild(a);
+      ops.appendChild(document.createTextNode(' '));
+      var btn=document.createElement('button');
+      btn.className='gray';
+      btn.appendChild(document.createTextNode('公告'));
+      btn.onclick=(function(id){
+        return function(){ announceFile(id); };
+      })(f.id||'');
+      ops.appendChild(btn);
+      tr.appendChild(ops);
+      table.appendChild(tr);
+    }
+    box.appendChild(table);
+  });
+}
+function uploadFile(){
+  var input=$('files-upload');
+  if(!input.files||!input.files.length){ showMsg('请选择文件'); return; }
+  if(!window.FormData){ showMsg('当前浏览器不支持 FormData 上传'); return; }
+  var fd=new FormData();
+  fd.append('file',input.files[0]);
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/unicntv/files',true);
+  xhr.setRequestHeader('X-Unicntv','1');
+  var prog=$('upload-progress');
+  if(xhr.upload&&xhr.upload.onprogress){
+    xhr.upload.onprogress=function(e){
+      if(e.lengthComputable) prog.innerHTML=Math.round(e.loaded*100/e.total)+'%';
+    };
+  }
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4) return;
+    prog.innerHTML='';
+    var d=null;
+    try{ d=JSON.parse(xhr.responseText||'{}'); }catch(e){}
+    if(xhr.status<200||xhr.status>=300){
+      showMsg('上传失败: '+((d&&d.error)||xhr.responseText||('HTTP '+xhr.status)));
+      return;
+    }
+    input.value='';
+    if(d&&d.announced===false) showMsg('已保存，但未公告: '+(d.announce_error||''));
+    else showMsg('');
+    loadFiles();
+  };
+  xhr.onerror=function(){ prog.innerHTML=''; showMsg('上传失败: network error'); };
+  xhr.send(fd);
+}
+function fetchFile(){
+  var peer=trim($('fetch-peer').value);
+  var id=trim($('fetch-id').value);
+  if(!peer||!id){ showMsg('需要 peer_id 和 file_id'); return; }
+  postJSON('/api/unicntv/files/fetch',{peer_id:peer,file_id:id},function(err,d){
+    if(err){ $('files-msg').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    $('files-msg').innerHTML=esc(JSON.stringify(d));
+    showMsg('');
+    loadFiles();
+  });
+}
+function announceFile(id){
+  postJSON('/api/unicntv/files/announce',{id:id},function(err,d){
+    if(err){ showMsg('公告失败: '+err); return; }
+    showMsg('已重新公告 '+id);
+  });
+}
+
+window.onerror=function(msg,url,line){
+  showMsg('JS error: '+msg+' ('+(url||'')+':'+(line||'')+')');
+  return false;
+};
+
+loadConn();
+loadDM();
+loadFiles();
+pollEvents();
+dmTimer=setInterval(loadDM,2000);
+</script>
+</body>
+</html>
