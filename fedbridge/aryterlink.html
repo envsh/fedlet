@@ -102,7 +102,7 @@ table.kv td{padding:2px 0;font-family:'SF Mono','Consolas','Liberation Mono',mon
     <h2>终端</h2>
     <div class="row hint">cwd: <span id="term-cwd">-</span></div>
     <pre id="term-out" class="term-out"></pre>
-    <div class="row"><input id="term-cmd" type="text" size="50" placeholder="命令 (支持 cd)"><button onclick="runTerm()" title="执行命令(支持 cd)">执行</button><button class="gray" onclick="clearTerm()" title="清空终端输出">清屏</button></div>
+    <div class="row"><input id="term-cmd" type="text" size="50" placeholder="命令 (支持 cd)"><button id="term-run" onclick="runTerm()" title="执行命令(支持 cd)">执行</button><button class="gray" onclick="clearTerm()" title="清空终端输出">清屏</button></div>
     <div class="hint">需要启动 fedbridge 时加 -aryterlink-terminal。</div>
   </div>
 </div>
@@ -112,6 +112,9 @@ function $(id){return document.getElementById(id);}
 function val(id){var e=$(id);return e?e.value:'';}
 function num(id){var n=parseInt(val(id),10);return isNaN(n)?0:n;}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+var aryBusy={};
+var termBusy=false;
+function setBtnBusy(btn,on){ if(btn) btn.disabled=!!on; }
 var autoTimer=null;
 function stopAuto(){ if(autoTimer){clearInterval(autoTimer);autoTimer=null;} }
 function startAuto(action,body,outId){
@@ -146,7 +149,10 @@ function loadCapabilities(){
     $('cap-hint').innerHTML=esc(txt);
   });
 }
-function call(action,body,outId,render){
+function call(action,body,outId,render,btn){
+  if(aryBusy[action]) return false;
+  aryBusy[action]=true;
+  setBtnBusy(btn,true);
   var xhr=new XMLHttpRequest();
   var done=false;
   var msg=$('page-msg');
@@ -155,8 +161,10 @@ function call(action,body,outId,render){
   xhr.setRequestHeader('Content-Type','application/json');
   xhr.setRequestHeader('X-Aryterlink','1');
   xhr.onreadystatechange=function(){
-    if(xhr.readyState!==4) return;
+    if(xhr.readyState!==4 || done) return;
     done=true;
+    aryBusy[action]=false;
+    setBtnBusy(btn,false);
     if(msg) msg.innerHTML='';
     var d=null;try{d=JSON.parse(xhr.responseText);}catch(e){}
     var out=outId?$(outId):null;
@@ -174,6 +182,8 @@ function call(action,body,outId,render){
   xhr.onerror=function(){
     if(done) return;
     done=true;
+    aryBusy[action]=false;
+    setBtnBusy(btn,false);
     var m='network error';
     if(msg) msg.innerHTML=esc(m);
     if(render){
@@ -185,6 +195,7 @@ function call(action,body,outId,render){
     var out2=outId?$(outId):null;if(out2)out2.innerHTML=m;
   };
   xhr.send(JSON.stringify(body||{}));
+  return true;
 }
 function reply(d,status){
   if(status<200||status>=300){
@@ -238,7 +249,7 @@ function renderFiles(files){
     var preview='';
     if(f.type==='image') preview='<img class="thumb" src="'+url+'">';
     else if(f.type==='audio') preview='<audio controls src="'+url+'"></audio> ';
-    html+='<tr><td>'+preview+'<a href="'+url+'" target="_blank">'+esc(f.name)+'</a></td><td>'+esc(String(f.size))+'</td><td>'+esc(f.type)+'</td><td><button class="red" data-name="'+esc(f.name)+'" onclick="delRes(this.getAttribute(\'data-name\'))" title="删除该文件">删除</button></td></tr>';
+    html+='<tr><td>'+preview+'<a href="'+url+'" target="_blank">'+esc(f.name)+'</a></td><td>'+esc(String(f.size))+'</td><td>'+esc(f.type)+'</td><td><button class="red" data-name="'+esc(f.name)+'" onclick="delRes(this)" title="删除该文件">删除</button></td></tr>';
   }
   return html+'</table>';
 }
@@ -249,9 +260,15 @@ function loadRes(){
     box.innerHTML=renderFiles(d.files||[]);
   });
 }
-function delRes(name){
-  call('res/delete',{name:name},'out-res',reply);
-  setTimeout(loadRes,300);
+function delRes(btn){
+  var name=btn&&btn.getAttribute?btn.getAttribute('data-name'):'';
+  if(!name) return;
+  if(call('res/delete',{name:name},'out-res',reply,btn)){
+    setTimeout(function checkDelete(){
+      if(aryBusy['res/delete']){ setTimeout(checkDelete,100); return; }
+      loadRes();
+    },100);
+  }
 }
 var termHistory=[], termIdx=-1, termDraft='';
 function loadHistory(){
@@ -265,9 +282,14 @@ function loadHistory(){
   });
 }
 function runTerm(){
+  if(termBusy || aryBusy['terminal']) return;
   var cmd=val('term-cmd');
   if(!cmd) return;
+  termBusy=true;
+  setBtnBusy($('term-run'),true);
   call('terminal',{cmd:cmd},null,function(d,status){
+    termBusy=false;
+    setBtnBusy($('term-run'),false);
     if(d&&d.cwd){$('term-cwd').textContent=d.cwd;$('term-cwd').setAttribute('data-loaded','1');}
     var out=$('term-out');
     if(status<200||status>=300){out.innerHTML+=esc('HTTP '+status)+'\n';return;}

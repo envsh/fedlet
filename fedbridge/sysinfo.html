@@ -27,11 +27,11 @@ button{font-size:12px;background:#21262d;color:#c9d1d9;border:1px solid #30363d;
 <script src="/fedlet/nav.js" defer></script>
 
 <div class="card">
-  <h2>System <button onclick="loadSysinfo()">Refresh</button></h2>
+  <h2>System <button id="sysinfo-refresh" onclick="loadSysinfo()">Refresh</button></h2>
   <table class="kv" id="unameTable"></table>
 </div>
 <div class="card">
-  <h2>WiFi <button onclick="loadWifiScan()">Scan</button></h2>
+  <h2>WiFi <button id="wifi-scan" onclick="loadWifiScan()">Scan</button></h2>
   <table class="kv" id="wifiTable"></table>
   <div style="margin-top:12px;color:#8b949e;font-size:12px">Available networks <span id="wifiScanSource"></span></div>
   <table class="kv" id="wifiScanTable"></table>
@@ -43,16 +43,30 @@ button{font-size:12px;background:#21262d;color:#c9d1d9;border:1px solid #30363d;
 
 <script>
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+var sysBusy=false;
+var wifiScanBusy=false;
 function loadSysinfo(){
+  if(sysBusy) return;
+  sysBusy=true;
+  var btn=document.getElementById('sysinfo-refresh');
+  if(btn) btn.disabled=true;
   var xhr=new XMLHttpRequest();
+  var done=false;
+  function finish(){
+    if(done) return false;
+    done=true; sysBusy=false;
+    if(btn) btn.disabled=false;
+    return true;
+  }
   xhr.open('GET','/api/sysinfo',true);
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
-    if(xhr.status<200 || xhr.status>=300){ document.getElementById('wifiInfo').innerHTML='<span class="err">failed to load sysinfo</span>'; return; }
-    var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){ document.getElementById('wifiInfo').innerHTML='<span class="err">bad json</span>'; return; }
+    if(!finish()) return;
+    if(xhr.status<200 || xhr.status>=300){ document.getElementById('unameTable').innerHTML='<tr><td class="err">failed to load sysinfo</td></tr>'; return; }
+    var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){ document.getElementById('unameTable').innerHTML='<tr><td class="err">bad json</td></tr>'; return; }
     renderSysinfo(d);
   };
-  xhr.onerror=function(){ document.getElementById('wifiInfo').innerHTML='<span class="err">network error</span>'; };
+  xhr.onerror=function(){ if(!finish()) return; document.getElementById('unameTable').innerHTML='<tr><td class="err">network error</td></tr>'; };
   xhr.send(null);
 }
 function renderSysinfo(d){
@@ -90,16 +104,28 @@ function renderWifi(w){
   document.getElementById('wifiTable').innerHTML=rows.join('');
 }
 function loadWifiScan(){
+  if(wifiScanBusy) return;
+  wifiScanBusy=true;
+  var btn=document.getElementById('wifi-scan');
+  if(btn){ btn.disabled=true; btn.textContent='Scanning...'; }
   var xhr=new XMLHttpRequest();
+  var done=false;
+  function finish(){
+    if(done) return false;
+    done=true; wifiScanBusy=false;
+    if(btn){ btn.disabled=false; btn.textContent='Scan'; }
+    return true;
+  }
   xhr.open('GET','/api/wifi/scan',true);
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
+    if(!finish()) return;
     var table=document.getElementById('wifiScanTable');
     if(xhr.status<200 || xhr.status>=300){ table.innerHTML='<tr><td class="err">scan list unavailable</td></tr>'; return; }
     var d=null; try{ d=JSON.parse(xhr.responseText); }catch(e){ table.innerHTML='<tr><td class="err">bad json</td></tr>'; return; }
     renderWifiScan(d);
   };
-  xhr.onerror=function(){ document.getElementById('wifiScanTable').innerHTML='<tr><td class="err">network error</td></tr>'; };
+  xhr.onerror=function(){ if(!finish()) return; document.getElementById('wifiScanTable').innerHTML='<tr><td class="err">network error</td></tr>'; };
   xhr.send(null);
 }
 function renderWifiScan(d){

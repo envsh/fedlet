@@ -101,6 +101,7 @@ var GROUPS = [
 ];
 
 var CFG = {}, ORIG = {}, SECRET = {};
+var saving = false;
 
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function isSecret(name){
@@ -118,27 +119,35 @@ function masked(v){return v && /^\*+$/.test(v)}
 
 function ajax(method, url, body, ok, err){
   var xhr = new XMLHttpRequest();
+  var done = false;
   xhr.open(method, url, true);
   xhr.onreadystatechange = function(){
-    if (xhr.readyState !== 4) return;
+    if (xhr.readyState !== 4 || done) return;
+    done = true;
     var j = null; try { j = JSON.parse(xhr.responseText); } catch(e) {}
     if (xhr.status >= 200 && xhr.status < 300) { ok(j || {}); }
     else { err(xhr, j); }
   };
-  xhr.onerror = function(){ err(xhr, null); };
+  xhr.onerror = function(){
+    if (done) return;
+    done = true;
+    err(xhr, null);
+  };
   if (body !== null) { xhr.setRequestHeader('Content-Type', 'application/json'); xhr.send(JSON.stringify(body)); }
   else { xhr.send(null); }
 }
 function getJSON(url, ok, err){ ajax('GET', url, null, ok, err); }
 
-function loadConfig(){
+function loadConfig(after){
   getJSON('/api/config', function(data){
     CFG = data;
     ORIG = {}; SECRET = {};
     for (var k in CFG) { ORIG[k] = CFG[k].value; if (isSecret(k)) SECRET[k] = true; }
     renderGroups(); renderAll(); updateDirty();
+    if (after) after();
   }, function(){
     document.getElementById('groups').innerHTML = '<div style="color:#c55">failed to load</div>';
+    if (after) after();
   });
 }
 
@@ -213,19 +222,32 @@ function changedFields(){
 }
 
 function updateDirty(){
-  document.getElementById('save').disabled = Object.keys(changedFields()).length === 0;
+  document.getElementById('save').disabled = saving || Object.keys(changedFields()).length === 0;
+}
+
+function setSaving(on){
+  saving = on;
+  var btn = document.getElementById('save');
+  if (btn) btn.textContent = on ? '保存中...' : '保存';
+  var list = document.querySelectorAll('#groups input,#allflags input');
+  for (var i = 0; i < list.length; i++) list[i].disabled = on;
+  updateDirty();
 }
 
 function save(){
+  if (saving) return;
   var body = changedFields();
   var res = document.getElementById('result');
   res.innerHTML = '';
   if (!Object.keys(body).length) return;
+  setSaving(true);
   var xhr = new XMLHttpRequest();
+  var done = false;
   xhr.open('PUT', '/api/config', true);
   xhr.setRequestHeader('Content-Type', 'application/json');
   xhr.onreadystatechange = function(){
-    if (xhr.readyState !== 4) return;
+    if (xhr.readyState !== 4 || done) return;
+    done = true;
     var raw = xhr.responseText;
     var data = {};
     try { data = raw ? JSON.parse(raw) : {}; } catch(e){}
@@ -233,15 +255,18 @@ function save(){
       var inv = [];
       var invalid = data.invalid || {};
       for (var k in invalid) inv.push(k + ': ' + esc(invalid[k]));
+      setSaving(false);
       res.innerHTML = '<span class="err">拒绝(未保存): ' + (inv.join('; ') || 'invalid') + '</span>';
       return;
     }
     if (xhr.status === 409){
+      setSaving(false);
       res.innerHTML = '<span class="err">配置已被外部修改,请刷新后重试</span>';
       return;
     }
     if (xhr.status < 200 || xhr.status >= 300){
       var msg = (data && (data.error || data.message)) || raw || '';
+      setSaving(false);
       res.innerHTML = '<span class="err">保存失败(HTTP ' + xhr.status + '): ' + esc(String(msg).slice(0,300)) + '</span>';
       return;
     }
@@ -250,9 +275,12 @@ function save(){
     if (data.restart_required && data.restart_required.length) h += '<span class="warn">需重启: ' + esc(data.restart_required.join(', ')) + '</span> ';
     if (data.unknown && data.unknown.length) h += '<span class="muted">未知: ' + esc(data.unknown.join(', ')) + '</span>';
     res.innerHTML = h || '<span class="ok">已保存</span>';
-    loadConfig();
+    loadConfig(function(){ setSaving(false); });
   };
   xhr.onerror = function(){
+    if (done) return;
+    done = true;
+    setSaving(false);
     res.innerHTML = '<span class="err">保存失败: 网络错误</span>';
   };
   xhr.send(JSON.stringify(body));

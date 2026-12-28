@@ -60,7 +60,7 @@ a:hover{text-decoration:underline}
 <div id="pane-conn">
   <div class="card">
     <h2>节点</h2>
-    <button onclick="loadConn()" title="刷新节点与连接">刷新</button>
+    <button id="conn-refresh" onclick="loadConn()" title="刷新节点与连接">刷新</button>
     <div class="row">
       <span class="hint">PeerID:</span>
       <input id="my-peer-id" type="text" size="60" readonly>
@@ -78,12 +78,12 @@ a:hover{text-decoration:underline}
     <h2>拨号</h2>
     <div class="row">
       <input id="dial-maddr" type="text" size="70" placeholder="/ip4/127.0.0.1/tcp/4001/p2p/12D3KooW...">
-      <button onclick="dialMultiaddr()" title="按完整 multiaddr 拨号">拨号 multiaddr</button>
+      <button id="dial-maddr-btn" onclick="dialMultiaddr()" title="按完整 multiaddr 拨号">拨号 multiaddr</button>
     </div>
     <div class="row">
       <input id="dial-peer" type="text" size="52" placeholder="peer_id">
       <input id="dial-addrs" type="text" size="46" placeholder="/ip4/.../tcp/...,/ip4/.../tcp/...">
-      <button onclick="dialPeer()" title="按 peer_id 与地址拨号">拨号 peer</button>
+      <button id="dial-peer-btn" onclick="dialPeer()" title="按 peer_id 与地址拨号">拨号 peer</button>
     </div>
     <div class="row">
       <input id="dial-timeout" type="text" size="6" value="10000">
@@ -99,7 +99,7 @@ a:hover{text-decoration:underline}
     <div id="chat-log" class="chat-log"></div>
     <div class="row">
       <input id="chat-input" type="text" size="60" placeholder="消息">
-      <button onclick="sendChat()" title="发送到公共聊天">发送</button>
+      <button id="chat-send" onclick="sendChat()" title="发送到公共聊天">发送</button>
     </div>
   </div>
   <div class="card">
@@ -113,12 +113,12 @@ a:hover{text-decoration:underline}
     <h2>私聊</h2>
     <div class="row">
       <input id="dm-peer" type="text" size="52" placeholder="peer_id">
-      <button onclick="loadDM()" title="刷新私聊消息">刷新</button>
+      <button id="dm-refresh" onclick="loadDM()" title="刷新私聊消息">刷新</button>
     </div>
     <pre id="dm-log">无消息</pre>
     <div class="row">
       <input id="dm-input" type="text" size="60" placeholder="消息">
-      <button onclick="sendDM()" title="发送私聊">发送</button>
+      <button id="dm-send" onclick="sendDM()" title="发送私聊">发送</button>
     </div>
   </div>
 </div>
@@ -128,11 +128,11 @@ a:hover{text-decoration:underline}
     <h2>文件</h2>
     <div class="row">
       <input id="files-upload" type="file">
-      <button onclick="uploadFile()" title="上传文件">上传</button>
+      <button id="files-upload-btn" onclick="uploadFile()" title="上传文件">上传</button>
       <span id="upload-progress" class="hint"></span>
     </div>
     <div class="row">
-      <button class="gray" onclick="loadFiles()" title="刷新文件列表">刷新列表</button>
+      <button id="files-refresh" class="gray" onclick="loadFiles()" title="刷新文件列表">刷新列表</button>
     </div>
     <div id="files-list" class="hint">未加载</div>
   </div>
@@ -141,7 +141,7 @@ a:hover{text-decoration:underline}
     <div class="row">
       <input id="fetch-peer" type="text" size="52" placeholder="peer_id">
       <input id="fetch-id" type="text" size="40" placeholder="file_id">
-      <button onclick="fetchFile()" title="按 peer_id 与 file_id 拉取">拉取</button>
+      <button id="fetch-btn" onclick="fetchFile()" title="按 peer_id 与 file_id 拉取">拉取</button>
     </div>
     <pre id="files-msg"></pre>
   </div>
@@ -150,6 +150,10 @@ a:hover{text-decoration:underline}
 <script>
 function $(id){ return document.getElementById(id); }
 function trim(s){ return String(s==null?'':s).replace(/^\s+|\s+$/g,''); }
+function setDisabled(id,on){ var el=$(id); if(el) el.disabled=!!on; }
+var connBusy=false, dialBusy=false, chatSending=false;
+var dmLoadBusy=false, dmSending=false, filesLoadBusy=false, uploadBusy=false, fetchBusy=false;
+var announceBusy={};
 function esc(s){
   return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
@@ -336,18 +340,28 @@ function selectConnPeer(){
   showMsg('');
 }
 function loadConn(){
+  if(connBusy) return;
+  connBusy=true;
+  setDisabled('conn-refresh',true);
+  var pending=2;
+  function doneOne(){
+    pending--;
+    if(pending<=0){ connBusy=false; setDisabled('conn-refresh',false); }
+  }
   getJSON('/p2pin/board',function(err,d){
-    if(err){ showErrLine($('conn-board'),err); return; }
+    if(err){ showErrLine($('conn-board'),err); doneOne(); return; }
     $('conn-board').title='';
     $('conn-board').innerHTML=esc(JSON.stringify(d,null,2));
     $('my-peer-id').value=(d&&d.peer_id)?d.peer_id:'';
     renderMyAddrs((d&&d.my_addrs)?d.my_addrs:[]);
+    doneOne();
   });
   getJSON('/p2pin/conns',function(err,d){
-    if(err){ showErrLine($('conn-list'),err); return; }
+    if(err){ showErrLine($('conn-list'),err); doneOne(); return; }
     $('conn-list').title='';
     $('conn-list').innerHTML=esc(JSON.stringify(d,null,2));
     fillConnPeerSelect(d);
+    doneOne();
   });
 }
 function dialResult(err,d){
@@ -358,14 +372,20 @@ function dialResult(err,d){
   loadConn();
 }
 function dialMultiaddr(){
+  if(dialBusy) return;
   var maddr=trim($('dial-maddr').value);
   if(!maddr){ showMsg('请输入 multiaddr'); return; }
   var body={multiaddr:maddr};
   var t=parseInt($('dial-timeout').value,10);
   if(t>0) body.timeout_ms=t;
-  postJSON('/p2pin/dial',body,dialResult);
+  dialBusy=true; setDisabled('dial-maddr-btn',true); setDisabled('dial-peer-btn',true);
+  postJSON('/p2pin/dial',body,function(err,d){
+    dialBusy=false; setDisabled('dial-maddr-btn',false); setDisabled('dial-peer-btn',false);
+    dialResult(err,d);
+  });
 }
 function dialPeer(){
+  if(dialBusy) return;
   var peer=trim($('dial-peer').value);
   if(!peer){ showMsg('请输入 peer_id'); return; }
   var raw=trim($('dial-addrs').value);
@@ -380,7 +400,11 @@ function dialPeer(){
   var body={peer_id:peer,addrs:addrs};
   var t=parseInt($('dial-timeout').value,10);
   if(t>0) body.timeout_ms=t;
-  postJSON('/p2pin/dial',body,dialResult);
+  dialBusy=true; setDisabled('dial-maddr-btn',true); setDisabled('dial-peer-btn',true);
+  postJSON('/p2pin/dial',body,function(err,d){
+    dialBusy=false; setDisabled('dial-maddr-btn',false); setDisabled('dial-peer-btn',false);
+    dialResult(err,d);
+  });
 }
 
 // ---- public chat + events ----
@@ -502,9 +526,12 @@ function pollEvents(){
   xhr.send(null);
 }
 function sendChat(){
+  if(chatSending) return;
   var input=$('chat-input');
   var text=input.value;
   if(!text) return;
+  chatSending=true;
+  setDisabled('chat-send',true);
   var xhr=new XMLHttpRequest();
   var done=false;
   xhr.open('POST','/p2pin/send?topic=universal-connectivity',true);
@@ -513,6 +540,8 @@ function sendChat(){
     if(xhr.readyState!==4) return;
     if(done||xhr.status===0) return;
     done=true;
+    chatSending=false;
+    setDisabled('chat-send',false);
     var d=parseBody(xhr.responseText||'');
     if(xhr.status<200||xhr.status>=300||(d&&typeof d==='object'&&(d.ok===false||d.error))){
       showMsg('发送失败: '+errorMessage(xhr.status,d,'request failed'));
@@ -524,6 +553,8 @@ function sendChat(){
   xhr.onerror=function(){
     if(done) return;
     done=true;
+    chatSending=false;
+    setDisabled('chat-send',false);
     showMsg('发送失败: '+netErr(xhr));
   };
   xhr.send(text);
@@ -540,7 +571,10 @@ function fmtTime(ms){
 function loadDM(){
   var peer=trim($('dm-peer').value);
   if(!peer){ $('dm-log').innerHTML='无消息'; return; }
+  if(dmLoadBusy) return;
+  dmLoadBusy=true; setDisabled('dm-refresh',true);
   getJSON('/api/unicntv/dm?peer_id='+encodeURIComponent(peer),function(err,d){
+    dmLoadBusy=false; setDisabled('dm-refresh',false);
     if(err){ showErrLine($('dm-log'),err); return; }
     $('dm-log').title='';
     var msgs=(d&&d.messages)||[];
@@ -554,11 +588,14 @@ function loadDM(){
   });
 }
 function sendDM(){
+  if(dmSending) return;
   var peer=trim($('dm-peer').value);
   var input=$('dm-input');
   var content=input.value;
   if(!peer||!content){ showMsg('需要 peer_id 和消息内容'); return; }
+  dmSending=true; setDisabled('dm-send',true);
   postJSON('/api/unicntv/dm',{peer_id:peer,content:content},function(err,d){
+    dmSending=false; setDisabled('dm-send',false);
     if(err){ showMsg('私聊失败: '+err); return; }
     input.value='';
     showMsg('');
@@ -568,7 +605,10 @@ function sendDM(){
 
 // ---- files ----
 function loadFiles(){
+  if(filesLoadBusy) return;
+  filesLoadBusy=true; setDisabled('files-refresh',true);
   getJSON('/api/unicntv/files',function(err,d){
+    filesLoadBusy=false; setDisabled('files-refresh',false);
     if(err){ showErrLine($('files-list'),err); return; }
     $('files-list').title='';
     var files=(d&&d.files)||[];
@@ -604,9 +644,9 @@ function loadFiles(){
       var btn=document.createElement('button');
       btn.className='gray';
       btn.appendChild(document.createTextNode('公告'));
-      btn.onclick=(function(id){
-        return function(){ announceFile(id); };
-      })(f.id||'');
+      btn.onclick=(function(id,el){
+        return function(){ announceFile(id,el); };
+      })(f.id||'',btn);
       ops.appendChild(btn);
       tr.appendChild(ops);
       table.appendChild(tr);
@@ -615,9 +655,11 @@ function loadFiles(){
   });
 }
 function uploadFile(){
+  if(uploadBusy) return;
   var input=$('files-upload');
   if(!input.files||!input.files.length){ showMsg('请选择文件'); return; }
   if(!window.FormData){ showMsg('当前浏览器不支持 FormData 上传'); return; }
+  uploadBusy=true; setDisabled('files-upload-btn',true); input.disabled=true;
   var fd=new FormData();
   fd.append('file',input.files[0]);
   var xhr=new XMLHttpRequest();
@@ -634,6 +676,7 @@ function uploadFile(){
     if(xhr.readyState!==4) return;
     if(done||xhr.status===0) return;
     done=true;
+    uploadBusy=false; setDisabled('files-upload-btn',false); input.disabled=false;
     prog.innerHTML='';
     var d=parseBody(xhr.responseText||'');
     if(xhr.status<200||xhr.status>=300||(d&&typeof d==='object'&&(d.ok===false||d.error))){
@@ -648,16 +691,20 @@ function uploadFile(){
   xhr.onerror=function(){
     if(done) return;
     done=true;
+    uploadBusy=false; setDisabled('files-upload-btn',false); input.disabled=false;
     prog.innerHTML='';
     showMsg('上传失败: '+netErr(xhr));
   };
   xhr.send(fd);
 }
 function fetchFile(){
+  if(fetchBusy) return;
   var peer=trim($('fetch-peer').value);
   var id=trim($('fetch-id').value);
   if(!peer||!id){ showMsg('需要 peer_id 和 file_id'); return; }
+  fetchBusy=true; setDisabled('fetch-btn',true);
   postJSON('/api/unicntv/files/fetch',{peer_id:peer,file_id:id},function(err,d){
+    fetchBusy=false; setDisabled('fetch-btn',false);
     if(err){ showErrLine($('files-msg'),err); return; }
     $('files-msg').title='';
     $('files-msg').innerHTML=esc(JSON.stringify(d));
@@ -665,8 +712,13 @@ function fetchFile(){
     loadFiles();
   });
 }
-function announceFile(id){
+function announceFile(id,btn){
+  if(announceBusy[id]) return;
+  announceBusy[id]=true;
+  if(btn) btn.disabled=true;
   postJSON('/api/unicntv/files/announce',{id:id},function(err,d){
+    announceBusy[id]=false;
+    if(btn) btn.disabled=false;
     if(err){ showMsg('公告失败: '+err); return; }
     showMsg('已重新公告 '+id);
   });

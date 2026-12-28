@@ -34,6 +34,7 @@ h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:12px}
 .peer-link{display:inline-block;margin-right:8px;font-size:12px;color:#58a6ff;text-decoration:none}
 .peer-link:hover{text-decoration:underline}
 .peer-item.self{cursor:default}
+.peer-list.busy{opacity:.5;pointer-events:none}
 .current-peer{margin-bottom:12px;padding:8px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;font-size:13px;color:#8b949e}
 .current-peer span{color:#58a6ff;font-family:'SF Mono','Consolas','Liberation Mono',monospace}
 .error-toast{background:#21262d;border:1px solid #f85149;color:#f85149;padding:10px 14px;border-radius:6px;margin-top:12px;display:none}
@@ -65,7 +66,7 @@ h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:12px}
     <label style="margin-left:auto;font-size:12px;color:#8b949e;font-weight:400">
       <input type="checkbox" id="mobsubShow" onchange="renderMobsub()"> 显示密钥
     </label>
-    <button onclick="loadMobsub()" style="font-size:12px;background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:2px 10px;cursor:pointer">Refresh</button>
+    <button id="mobsubRefresh" onclick="loadMobsub()" style="font-size:12px;background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;padding:2px 10px;cursor:pointer">Refresh</button>
   </h2>
   <div class="peer-list" id="mobsubList"><div style="color:#666;font-size:0.9rem">loading...</div></div>
 </div>
@@ -73,29 +74,43 @@ h2{color:#58a6ff;font-size:13px;font-weight:600;margin-bottom:12px}
 <div id="errorToast" class="error-toast"></div>
 
 <script>
+var switchBusy = false;
+var mobsubBusy = false;
 function ajax(method, url, body, ok, err){
   var xhr = new XMLHttpRequest();
+  var done = false;
   xhr.open(method, url, true);
   xhr.onreadystatechange = function(){
-    if (xhr.readyState !== 4) return;
+    if (xhr.readyState !== 4 || done) return;
+    done = true;
     var j = null; try { j = JSON.parse(xhr.responseText); } catch(e) {}
     if (xhr.status >= 200 && xhr.status < 300) { ok(j || {}); }
     else { err(j || {error: 'HTTP ' + xhr.status}); }
   };
-  xhr.onerror = function(){ err({error: 'network error'}); };
+  xhr.onerror = function(){
+    if (done) return;
+    done = true;
+    err({error: 'network error'});
+  };
   if (body !== null) { xhr.setRequestHeader('Content-Type', 'application/json'); xhr.send(JSON.stringify(body)); }
   else { xhr.send(null); }
 }
 function getJSON(url, ok, err){ ajax('GET', url, null, ok, err); }
 function postForm(url, body, ok, err){
   var xhr = new XMLHttpRequest();
+  var done = false;
   xhr.open('POST', url, true);
   xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
   xhr.onreadystatechange = function(){
-    if (xhr.readyState !== 4) return;
+    if (xhr.readyState !== 4 || done) return;
+    done = true;
     if (xhr.status >= 200 && xhr.status < 300) { ok(xhr); } else { err(xhr); }
   };
-  xhr.onerror = function(){ err(xhr); };
+  xhr.onerror = function(){
+    if (done) return;
+    done = true;
+    err(xhr);
+  };
   xhr.send(body);
 }
 function esc(s) { return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]}) }
@@ -158,11 +173,28 @@ function loadPeers(){
 }
 
 function switchPeer(n){
+  if (switchBusy) return;
   if (!confirm('Switch to Peer ' + n + '?')) return;
+  switchBusy = true;
+  var list = document.getElementById('peerList');
+  if (list) list.className = 'peer-list busy';
   var toast = document.getElementById('errorToast');
   toast.classList.remove('show');
-  postForm('/api/peer', 'peerno=' + n, function(){ loadPeers(); }, function(xhr){
+  toast.textContent = 'Switching to Peer ' + n + '...';
+  toast.style.borderColor = '#30363d';
+  toast.style.color = '#c9d1d9';
+  toast.classList.add('show');
+  postForm('/api/peer', 'peerno=' + n, function(){
+    switchBusy = false;
+    if (list) list.className = 'peer-list';
+    toast.classList.remove('show');
+    loadPeers();
+  }, function(xhr){
+    switchBusy = false;
+    if (list) list.className = 'peer-list';
     toast.textContent = 'switch failed: HTTP ' + xhr.status;
+    toast.style.borderColor = '#f85149';
+    toast.style.color = '#f85149';
     toast.classList.add('show');
   });
 }
@@ -185,10 +217,18 @@ function renderMobsub(){
   list.innerHTML = html.join('');
 }
 function loadMobsub(){
+  if (mobsubBusy) return;
+  mobsubBusy = true;
+  var btn = document.getElementById('mobsubRefresh');
+  if (btn) btn.disabled = true;
   getJSON('/api/mobsub', function(data){
+    mobsubBusy = false;
+    if (btn) btn.disabled = false;
     mobsubData = data || [];
     renderMobsub();
   }, function(){
+    mobsubBusy = false;
+    if (btn) btn.disabled = false;
     document.getElementById('mobsubList').innerHTML = '<div style="color:#c55">failed to load</div>';
   });
 }
