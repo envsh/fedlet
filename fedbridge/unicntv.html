@@ -30,6 +30,7 @@ a:hover{text-decoration:underline}
 .row{margin:4px 0}
 .chat-log{min-height:120px;max-height:360px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;margin-top:8px;font-size:13px}
 .chat-log div{margin:2px 0;word-wrap:break-word;word-break:break-all}
+#page-msg,.err-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-o-text-overflow:ellipsis}
 @media (max-width:600px){
   body{padding:10px}
   h1{font-size:18px;margin-bottom:12px}
@@ -141,9 +142,47 @@ function trim(s){ return String(s==null?'':s).replace(/^\s+|\s+$/g,''); }
 function esc(s){
   return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
+function oneLine(s){
+  s=String(s==null?'':s);
+  s=s.replace(/[\r\n]+/g,' ').replace(/\s+/g,' ');
+  s=s.replace(/^\s+|\s+$/g,'');
+  if(s.length>200) s=s.slice(0,197)+'...';
+  return s;
+}
+function parseBody(text){
+  if(!text) return null;
+  try{ return JSON.parse(text); }catch(e){ return text; }
+}
 function showMsg(msg){
   var el=$('page-msg');
-  el.innerHTML=msg?esc(msg):'';
+  if(msg){ el.innerHTML=esc(oneLine(msg)); el.title=String(msg); }
+  else{ el.innerHTML=''; el.title=''; }
+}
+function showErrLine(el,msg){
+  if(!el) return;
+  if(msg){ el.innerHTML='<span class="err err-line">'+esc(oneLine(msg))+'</span>'; el.title=String(msg); }
+  else{ el.innerHTML=''; el.title=''; }
+}
+function statusLabel(status){
+  return status?('HTTP '+status):'network error (HTTP 0)';
+}
+function restError(data,fallback){
+  if(data&&typeof data==='object'){
+    if(data.error) return String(data.error);
+    if(data.message) return String(data.message);
+    if(data.statusText) return String(data.statusText);
+    if(data.ok===false) return fallback||'request failed';
+  }else if(typeof data==='string'&&data){
+    return data.length>300?data.slice(0,300)+'...':data;
+  }
+  return '';
+}
+function errorMessage(status,data,fallback){
+  var msg=restError(data,fallback);
+  return statusLabel(status)+(msg?': '+msg:(fallback?': '+fallback:''));
+}
+function netErr(xhr){
+  return 'network error (HTTP '+(xhr.status||0)+(xhr.statusText?', '+xhr.statusText:'')+')';
 }
 function showTab(name){
   var tabs=document.querySelectorAll('.tab');
@@ -159,6 +198,12 @@ function showTab(name){
 }
 function request(method,url,body,headers,cb){
   var xhr=new XMLHttpRequest();
+  var done=false;
+  function finish(err,data,status){
+    if(done) return;
+    done=true;
+    cb(err,data,status);
+  }
   xhr.open(method,url,true);
   if(headers){
     for(var k in headers){
@@ -167,17 +212,17 @@ function request(method,url,body,headers,cb){
   }
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
-    var data=null,err=null;
-    var text=xhr.responseText||'';
-    if(text){ try{ data=JSON.parse(text); }catch(e){ data=text; } }
+    if(xhr.status===0) return;
+    var data=parseBody(xhr.responseText||'');
+    var err=null;
     if(xhr.status<200||xhr.status>=300){
-      if(data&&data.error) err=data.error;
-      else if(typeof data==='string'&&data) err=data;
-      else err='HTTP '+xhr.status;
+      err=errorMessage(xhr.status,data,'request failed');
+    }else if(data&&typeof data==='object'&&(data.ok===false||data.error)){
+      err=errorMessage(xhr.status,data,'request failed');
     }
-    cb(err,data,xhr.status);
+    finish(err,data,xhr.status);
   };
-  xhr.onerror=function(){ cb('network error',null,0); };
+  xhr.onerror=function(){ finish(netErr(xhr),null,xhr.status); };
   xhr.send(body||null);
 }
 function getJSON(url,cb){ request('GET',url,null,null,cb); }
@@ -188,16 +233,19 @@ function postJSON(url,obj,cb){
 // ---- connection ----
 function loadConn(){
   getJSON('/p2pin/board',function(err,d){
-    if(err){ $('conn-board').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    if(err){ showErrLine($('conn-board'),err); return; }
+    $('conn-board').title='';
     $('conn-board').innerHTML=esc(JSON.stringify(d,null,2));
   });
   getJSON('/p2pin/conns',function(err,d){
-    if(err){ $('conn-list').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    if(err){ showErrLine($('conn-list'),err); return; }
+    $('conn-list').title='';
     $('conn-list').innerHTML=esc(JSON.stringify(d,null,2));
   });
 }
 function dialResult(err,d){
-  if(err){ $('dial-out').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+  if(err){ showErrLine($('dial-out'),err); return; }
+  $('dial-out').title='';
   $('dial-out').innerHTML=esc(JSON.stringify(d,null,2));
   showMsg('');
   loadConn();
@@ -297,14 +345,19 @@ function pollEvents(){
   if(eventBusy) return;
   eventBusy=true;
   var xhr=new XMLHttpRequest();
+  var finished=false;
   var url='/p2pin/events?topic=universal-connectivity,universal-connectivity-file';
   if(chatAfter>0) url+='&after='+chatAfter;
   xhr.open('GET',url,true);
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
+    if(finished||xhr.status===0) return;
+    finished=true;
     eventBusy=false;
     if(xhr.status<200||xhr.status>=300){
-      $('chat-status').innerHTML='事件流错误 HTTP '+xhr.status;
+      var b=parseBody(xhr.responseText||'');
+      $('chat-status').innerHTML=esc(oneLine('事件流错误: '+errorMessage(xhr.status,b,'request failed')));
+      $('chat-status').title=oneLine('事件流错误: '+errorMessage(xhr.status,b,'request failed'));
       setTimeout(pollEvents,2000);
       return;
     }
@@ -318,8 +371,11 @@ function pollEvents(){
     setTimeout(pollEvents,200);
   };
   xhr.onerror=function(){
+    if(finished) return;
+    finished=true;
     eventBusy=false;
-    $('chat-status').innerHTML='事件流连接断开，重试中...';
+    $('chat-status').innerHTML=esc(oneLine('事件流错误: '+netErr(xhr)+'，重试中...'));
+    $('chat-status').title=netErr(xhr);
     setTimeout(pollEvents,2000);
   };
   xhr.send(null);
@@ -329,19 +385,26 @@ function sendChat(){
   var text=input.value;
   if(!text) return;
   var xhr=new XMLHttpRequest();
+  var done=false;
   xhr.open('POST','/p2pin/send?topic=universal-connectivity',true);
   xhr.setRequestHeader('Content-Type','text/plain; charset=utf-8');
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
-    if(xhr.status<200||xhr.status>=300){
-      var msg=xhr.responseText||('HTTP '+xhr.status);
-      showMsg('发送失败: '+msg);
+    if(done||xhr.status===0) return;
+    done=true;
+    var d=parseBody(xhr.responseText||'');
+    if(xhr.status<200||xhr.status>=300||(d&&typeof d==='object'&&(d.ok===false||d.error))){
+      showMsg('发送失败: '+errorMessage(xhr.status,d,'request failed'));
       return;
     }
     input.value='';
     showMsg('');
   };
-  xhr.onerror=function(){ showMsg('发送失败: network error'); };
+  xhr.onerror=function(){
+    if(done) return;
+    done=true;
+    showMsg('发送失败: '+netErr(xhr));
+  };
   xhr.send(text);
 }
 
@@ -357,7 +420,8 @@ function loadDM(){
   var peer=trim($('dm-peer').value);
   if(!peer){ $('dm-log').innerHTML='无消息'; return; }
   getJSON('/api/unicntv/dm?peer_id='+encodeURIComponent(peer),function(err,d){
-    if(err){ $('dm-log').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    if(err){ showErrLine($('dm-log'),err); return; }
+    $('dm-log').title='';
     var msgs=(d&&d.messages)||[];
     var out=[];
     for(var i=0;i<msgs.length;i++){
@@ -384,7 +448,8 @@ function sendDM(){
 // ---- files ----
 function loadFiles(){
   getJSON('/api/unicntv/files',function(err,d){
-    if(err){ $('files-list').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    if(err){ showErrLine($('files-list'),err); return; }
+    $('files-list').title='';
     var files=(d&&d.files)||[];
     var box=$('files-list');
     box.innerHTML='';
@@ -435,6 +500,7 @@ function uploadFile(){
   var fd=new FormData();
   fd.append('file',input.files[0]);
   var xhr=new XMLHttpRequest();
+  var done=false;
   xhr.open('POST','/api/unicntv/files',true);
   xhr.setRequestHeader('X-Unicntv','1');
   var prog=$('upload-progress');
@@ -445,19 +511,25 @@ function uploadFile(){
   }
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4) return;
+    if(done||xhr.status===0) return;
+    done=true;
     prog.innerHTML='';
-    var d=null;
-    try{ d=JSON.parse(xhr.responseText||'{}'); }catch(e){}
-    if(xhr.status<200||xhr.status>=300){
-      showMsg('上传失败: '+((d&&d.error)||xhr.responseText||('HTTP '+xhr.status)));
+    var d=parseBody(xhr.responseText||'');
+    if(xhr.status<200||xhr.status>=300||(d&&typeof d==='object'&&(d.ok===false||d.error))){
+      showMsg('上传失败: '+errorMessage(xhr.status,d,'request failed'));
       return;
     }
     input.value='';
-    if(d&&d.announced===false) showMsg('已保存，但未公告: '+(d.announce_error||''));
+    if(d&&d.announced===false) showMsg('上传完成 (HTTP '+xhr.status+')，但未公告: '+(d.announce_error||''));
     else showMsg('');
     loadFiles();
   };
-  xhr.onerror=function(){ prog.innerHTML=''; showMsg('上传失败: network error'); };
+  xhr.onerror=function(){
+    if(done) return;
+    done=true;
+    prog.innerHTML='';
+    showMsg('上传失败: '+netErr(xhr));
+  };
   xhr.send(fd);
 }
 function fetchFile(){
@@ -465,7 +537,8 @@ function fetchFile(){
   var id=trim($('fetch-id').value);
   if(!peer||!id){ showMsg('需要 peer_id 和 file_id'); return; }
   postJSON('/api/unicntv/files/fetch',{peer_id:peer,file_id:id},function(err,d){
-    if(err){ $('files-msg').innerHTML='<span class="err">'+esc(err)+'</span>'; return; }
+    if(err){ showErrLine($('files-msg'),err); return; }
+    $('files-msg').title='';
     $('files-msg').innerHTML=esc(JSON.stringify(d));
     showMsg('');
     loadFiles();

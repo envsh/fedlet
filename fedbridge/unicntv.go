@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -192,6 +193,19 @@ func writeUnicntvErr(w http.ResponseWriter, status int, msg string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg})
 }
 
+func unicntvErrStatus(err error, defaultStatus int) int {
+	var maxErr *http.MaxBytesError
+	switch {
+	case errors.As(err, &maxErr):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusGatewayTimeout
+	case errors.Is(err, context.Canceled):
+		return http.StatusRequestTimeout
+	}
+	return defaultStatus
+}
+
 func unicntvSameOrigin(r *http.Request) bool {
 	check := func(raw string) bool {
 		u, err := url.Parse(raw)
@@ -278,7 +292,7 @@ func handleUnicntvDM(w http.ResponseWriter, r *http.Request) {
 			Content string `json:"content"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-			writeUnicntvErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+			writeUnicntvErr(w, unicntvErrStatus(err, http.StatusBadRequest), "invalid json: "+err.Error())
 			return
 		}
 		req.PeerID = strings.TrimSpace(req.PeerID)
@@ -331,7 +345,7 @@ func handleUnicntvFileUpload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, unicntvMaxUploadSize)
 	mr, err := r.MultipartReader()
 	if err != nil {
-		writeUnicntvErr(w, http.StatusBadRequest, "multipart required: "+err.Error())
+		writeUnicntvErr(w, unicntvErrStatus(err, http.StatusBadRequest), "multipart required: "+err.Error())
 		return
 	}
 	if err := os.MkdirAll(unicntvFiles.dir, 0o755); err != nil {
@@ -345,7 +359,7 @@ func handleUnicntvFileUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writeUnicntvErr(w, http.StatusBadRequest, err.Error())
+			writeUnicntvErr(w, unicntvErrStatus(err, http.StatusBadRequest), err.Error())
 			return
 		}
 		if part.FormName() != "file" {
@@ -375,7 +389,7 @@ func handleUnicntvFileUpload(w http.ResponseWriter, r *http.Request) {
 		part.Close()
 		if copyErr != nil {
 			_ = os.Remove(tmpPath)
-			writeUnicntvErr(w, http.StatusBadRequest, copyErr.Error())
+			writeUnicntvErr(w, unicntvErrStatus(copyErr, http.StatusBadRequest), copyErr.Error())
 			return
 		}
 		if closeErr != nil {
@@ -433,7 +447,11 @@ func handleUnicntvFileDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := os.Open(meta.Path)
 	if err != nil {
-		writeUnicntvErr(w, http.StatusNotFound, err.Error())
+		status := http.StatusInternalServerError
+		if os.IsNotExist(err) {
+			status = http.StatusNotFound
+		}
+		writeUnicntvErr(w, status, err.Error())
 		return
 	}
 	defer f.Close()
@@ -462,7 +480,7 @@ func handleUnicntvFileFetch(w http.ResponseWriter, r *http.Request) {
 		FileID string `json:"file_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeUnicntvErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeUnicntvErr(w, unicntvErrStatus(err, http.StatusBadRequest), "invalid json: "+err.Error())
 		return
 	}
 	req.PeerID = strings.TrimSpace(req.PeerID)
@@ -489,7 +507,7 @@ func handleUnicntvFileFetch(w http.ResponseWriter, r *http.Request) {
 		if fetchErr == nil {
 			fetchErr = closeErr
 		}
-		writeUnicntvErr(w, http.StatusBadGateway, fetchErr.Error())
+		writeUnicntvErr(w, unicntvErrStatus(fetchErr, http.StatusBadGateway), fetchErr.Error())
 		return
 	}
 	if err := os.Rename(tmpPath, finalPath); err != nil {
@@ -521,7 +539,7 @@ func handleUnicntvFileAnnounce(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeUnicntvErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeUnicntvErr(w, unicntvErrStatus(err, http.StatusBadRequest), "invalid json: "+err.Error())
 		return
 	}
 	req.ID = strings.TrimSpace(req.ID)
