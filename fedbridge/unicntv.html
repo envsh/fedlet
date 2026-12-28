@@ -14,7 +14,8 @@ h2{display:inline-block;vertical-align:middle;color:#58a6ff;font-size:13px;font-
 .tab{display:inline-block;margin-right:4px;margin-bottom:4px;padding:8px 16px;background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;cursor:pointer;font-size:13px}
 .tab:hover{background:#30363d}
 .tab.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
-input,textarea{padding:6px 8px;margin:4px 6px 4px 0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px}
+input,select,textarea{padding:6px 8px;margin:4px 6px 4px 0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px}
+input[type=checkbox]{width:auto;margin:0 4px 0 0;vertical-align:middle}
 button{padding:6px 14px;margin:4px 6px 4px 0;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer;font-size:13px;vertical-align:middle}
 button:hover{background:#388bfd}
 button.gray{background:#21262d;border:1px solid #30363d;color:#c9d1d9}
@@ -60,8 +61,18 @@ a:hover{text-decoration:underline}
   <div class="card">
     <h2>节点</h2>
     <button onclick="loadConn()" title="刷新节点与连接">刷新</button>
+    <div class="row">
+      <span class="hint">PeerID:</span>
+      <input id="my-peer-id" type="text" size="60" readonly>
+      <button class="gray" onclick="copyField('my-peer-id')" title="复制 PeerID">复制</button>
+    </div>
+    <div id="conn-addrs" class="hint"></div>
     <pre id="conn-board">加载中...</pre>
     <pre id="conn-list"></pre>
+    <div class="row">
+      <select id="conn-peer-select" onchange="selectConnPeer()"></select>
+      <span class="hint">选择已连接 peer 填入拨号/私聊</span>
+    </div>
   </div>
   <div class="card">
     <h2>拨号</h2>
@@ -92,7 +103,7 @@ a:hover{text-decoration:underline}
     </div>
   </div>
   <div class="card">
-    <h2>文件公告 <span class="hint">topic=universal-connectivity-file</span></h2>
+    <h2>文件公告 <span class="hint">topic=universal-connectivity-file</span> <label class="hint"><input id="auto-fetch" type="checkbox"> 自动拉取</label></h2>
     <div id="file-announces" class="hint">无公告</div>
   </div>
 </div>
@@ -184,6 +195,25 @@ function errorMessage(status,data,fallback){
 function netErr(xhr){
   return 'network error (HTTP '+(xhr.status||0)+(xhr.statusText?', '+xhr.statusText:'')+')';
 }
+function copyText(text){
+  if(!text) return;
+  var ta=document.createElement('textarea');
+  ta.value=text;
+  ta.setAttribute('readonly','readonly');
+  ta.style.position='fixed';
+  ta.style.left='-9999px';
+  document.body.appendChild(ta);
+  ta.select();
+  var ok=false;
+  try{ ok=document.execCommand('copy'); }catch(e){ ok=false; }
+  document.body.removeChild(ta);
+  if(ok) showMsg('已复制');
+  else showMsg('复制失败，请手动复制');
+}
+function copyField(id){
+  var el=$(id);
+  if(el) copyText(el.value);
+}
 function showTab(name){
   var tabs=document.querySelectorAll('.tab');
   for(var i=0;i<tabs.length;i++){
@@ -231,16 +261,93 @@ function postJSON(url,obj,cb){
 }
 
 // ---- connection ----
+var connPeerAddrs={};
+function renderMyAddrs(addrs){
+  var box=$('conn-addrs');
+  if(!box) return;
+  box.innerHTML='';
+  if(!addrs||!addrs.length){ box.appendChild(document.createTextNode('无监听地址')); return; }
+  for(var i=0;i<addrs.length;i++){
+    var a=addrs[i]||{};
+    var addr=a.addr||a.Addr||'';
+    if(!addr) continue;
+    var row=document.createElement('div');
+    row.className='row';
+    var code=document.createElement('code');
+    code.appendChild(document.createTextNode(addr));
+    row.appendChild(code);
+    row.appendChild(document.createTextNode(' '));
+    var btn=document.createElement('button');
+    btn.className='gray';
+    btn.appendChild(document.createTextNode('复制'));
+    btn.onclick=(function(v){ return function(){ copyText(v); }; })(addr);
+    row.appendChild(btn);
+    if(a.is_relay){
+      var tag=document.createElement('span');
+      tag.className='hint';
+      tag.appendChild(document.createTextNode(' relay'));
+      row.appendChild(tag);
+    }
+    box.appendChild(row);
+  }
+}
+function fillConnPeerSelect(list){
+  var sel=$('conn-peer-select');
+  connPeerAddrs={};
+  if(!sel) return;
+  sel.innerHTML='';
+  var seen={};
+  var opts=[];
+  if(list&&list.length){
+    for(var i=0;i<list.length;i++){
+      var c=list[i]||{};
+      var pid=c.peer_id||c.PeerID||'';
+      if(!pid||seen[pid]) continue;
+      seen[pid]=true;
+      var addr=c.addr||c.Addr||'';
+      connPeerAddrs[pid]=addr;
+      opts.push({peer:pid,addr:addr});
+    }
+  }
+  if(!opts.length){
+    var empty=document.createElement('option');
+    empty.value='';
+    empty.appendChild(document.createTextNode('无已连接 peer'));
+    sel.appendChild(empty);
+    return;
+  }
+  var first=document.createElement('option');
+  first.value='';
+  first.appendChild(document.createTextNode('选择已连接 peer...'));
+  sel.appendChild(first);
+  for(var j=0;j<opts.length;j++){
+    var o=document.createElement('option');
+    o.value=opts[j].peer;
+    o.appendChild(document.createTextNode(opts[j].peer.slice(-7)+' '+(opts[j].addr||'')));
+    sel.appendChild(o);
+  }
+}
+function selectConnPeer(){
+  var pid=$('conn-peer-select').value;
+  if(!pid) return;
+  $('dm-peer').value=pid;
+  $('dial-peer').value=pid;
+  if(connPeerAddrs[pid]) $('dial-addrs').value=connPeerAddrs[pid];
+  showMsg('');
+}
 function loadConn(){
   getJSON('/p2pin/board',function(err,d){
     if(err){ showErrLine($('conn-board'),err); return; }
     $('conn-board').title='';
     $('conn-board').innerHTML=esc(JSON.stringify(d,null,2));
+    $('my-peer-id').value=(d&&d.peer_id)?d.peer_id:'';
+    renderMyAddrs((d&&d.my_addrs)?d.my_addrs:[]);
   });
   getJSON('/p2pin/conns',function(err,d){
     if(err){ showErrLine($('conn-list'),err); return; }
     $('conn-list').title='';
     $('conn-list').innerHTML=esc(JSON.stringify(d,null,2));
+    fillConnPeerSelect(d);
   });
 }
 function dialResult(err,d){
@@ -288,7 +395,19 @@ function addChatLine(tag,text){
   while(log.childNodes.length>300) log.removeChild(log.firstChild);
   log.scrollTop=log.scrollHeight;
 }
+var autoFetchSeen={};
+function autoFetchFile(peer,id){
+  var key=peer+':'+id;
+  if(autoFetchSeen[key]) return;
+  autoFetchSeen[key]=true;
+  postJSON('/api/unicntv/files/fetch',{peer_id:peer,file_id:id},function(err,d){
+    if(err){ showMsg('自动拉取失败: '+err); return; }
+    showMsg('自动拉取完成: '+id);
+    loadFiles();
+  });
+}
 function noteFileAnnounce(from,id){
+  var shortFrom=from?from.slice(-7):'?';
   var box=$('file-announces');
   if(box.getAttribute('data-empty')!=='0'){
     box.innerHTML='';
@@ -298,7 +417,7 @@ function noteFileAnnounce(from,id){
   div.className='row';
   var span=document.createElement('span');
   span.className='hint';
-  span.appendChild(document.createTextNode(from+' '));
+  span.appendChild(document.createTextNode(shortFrom+' '));
   div.appendChild(span);
   var code=document.createElement('code');
   code.appendChild(document.createTextNode(id));
@@ -316,6 +435,8 @@ function noteFileAnnounce(from,id){
   div.appendChild(document.createTextNode(' '));
   div.appendChild(btn);
   box.appendChild(div);
+  var chk=$('auto-fetch');
+  if(from&&chk&&chk.checked) autoFetchFile(from,id);
 }
 function handleEvent(ev){
   if(!ev||typeof ev!=='object') return;
@@ -338,7 +459,7 @@ function handleEvent(ev){
     }
     addChatLine(tag,data);
   }else if(topic==='universal-connectivity-file'){
-    noteFileAnnounce(tag,data);
+    noteFileAnnounce(from,data);
   }
 }
 function pollEvents(){
