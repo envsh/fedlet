@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADBd - Fedlet</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
+h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
+h2{color:#58a6ff;font-size:13px;font-weight:600;margin:0 0 8px 0}
+.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
+input{padding:6px 8px;margin:4px 6px 4px 0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px}
+input[type=checkbox]{width:auto;margin:0 4px 0 0;vertical-align:middle}
+button{padding:6px 14px;margin:4px 6px 4px 0;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer;font-size:13px;vertical-align:middle}
+button:hover{background:#388bfd}
+button:disabled{background:#21262d;color:#8b949e;cursor:default}
+pre{white-space:pre-wrap;word-wrap:break-word;word-break:break-all;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;margin-top:8px;max-height:360px;overflow:auto;font-size:12px}
+#adbd-log{min-height:160px}
+.log-chunk{margin:0}
+.hint{color:#8b949e;font-size:12px}
+.row{margin:4px 0}
+.err-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-o-text-overflow:ellipsis;color:#f85149;font-size:12px;min-height:16px}
+.kv{margin-top:8px;font-size:13px;line-height:1.7}
+.kv .k{color:#8b949e}
+.kv span{word-wrap:break-word;word-break:break-all}
+@media (max-width:600px){
+  body{padding:10px}
+  h1{font-size:18px;margin-bottom:12px}
+  .card{padding:12px;margin-bottom:12px}
+  input{max-width:100%}
+  button{margin:2px 4px 2px 0}
+  pre{max-height:240px}
+}
+</style>
+</head>
+<body>
+<h1>ADBd</h1>
+<div id="fedlet-nav"></div>
+<script src="/fedlet/nav.js" defer></script>
+
+<div id="page-msg" class="err-line"></div>
+
+<div class="card">
+  <h2>状态 / 开关</h2>
+  <div class="row">
+    <button id="adbd-check" onclick="checkAdbd()" title="重新检查 adbd 状态">刷新</button>
+    <button id="adbd-toggle" onclick="toggleAdbd()" disabled>检查中...</button>
+    <span class="hint">端口</span>
+    <input id="adbd-port" type="text" size="6" value="5566">
+  </div>
+  <div id="adbd-progress" class="hint"></div>
+  <div id="adbd-info" class="kv"></div>
+  <div id="adbd-msg" class="err-line"></div>
+</div>
+
+<div class="card">
+  <h2>ADB Shell</h2>
+  <div class="row">
+    <input id="shell-cmd" type="text" size="70" placeholder="例如 id / getprop ro.build.version.release">
+    <label class="hint"><input id="shell-root" type="checkbox"> root</label>
+    <button onclick="runShell()" title="执行本地 shell 命令">执行</button>
+  </div>
+  <div id="shell-info" class="hint"></div>
+  <div id="shell-msg" class="err-line"></div>
+  <pre id="shell-out"></pre>
+</div>
+
+<div class="card">
+  <h2>Logcat <span class="hint">底部自动追加，刷新从最后 120 条开始</span> <span id="log-stats" class="hint">时间跨度 - · 行数 0 · 字节 0 B</span></h2>
+  <div class="row">
+    <button id="log-pause" onclick="toggleLogPause()" title="暂停/恢复日志追加">暂停日志</button>
+    <button id="log-refresh" onclick="reloadLog()" title="重新取最后 120 条">刷新</button>
+    <button id="log-clear" onclick="clearLogKeep20()" title="清空日志，保留最后 20 行">清空(留20)</button>
+    <span class="hint">最大行数</span>
+    <input id="log-max-lines" type="text" size="6" value="3000" onchange="applyLogMaxLines()" title="保留的最大历史行数 100-10000">
+  </div>
+  <div id="log-msg" class="err-line"></div>
+  <pre id="adbd-log"></pre>
+</div>
+
+<script>
+function $(id){ return document.getElementById(id); }
+function oneLine(s){
+  s = String(s == null ? '' : s).replace(/\s+/g, ' ');
+  if (s.length > 200) s = s.substring(0, 197) + '...';
+  return s;
+}
+function clearErr(el){ el.textContent = ''; el.title = ''; }
+function setErr(el, err){
+  if (!err) { clearErr(el); return; }
+  el.textContent = err.line;
+  el.title = err.detail ? err.line + '\n' + err.detail : err.line;
+}
+function makeErr(xhr, d){
+  var code = d && d.code ? d.code : '';
+  var msg = d && d.error ? d.error : (xhr.statusText || 'request failed');
+  var detail = d && d.detail ? d.detail : (xhr.responseText || '');
+  var line = 'HTTP ' + xhr.status + (code ? ' [' + code + ']' : '') + ': ' + msg;
+  return { status: xhr.status, code: code, line: oneLine(line), detail: detail };
+}
+function apiRequest(method, url, body, cb){
+  var xhr = new XMLHttpRequest();
+  var done = false;
+  function finish(err, data){
+    if (done) return;
+    done = true;
+    cb(err, data);
+  }
+  xhr.open(method, url, true);
+  if (method === 'POST') {
+    xhr.setRequestHeader('X-Adbd', '1');
+    xhr.setRequestHeader('Content-Type', 'application/json');
+  }
+  xhr.onreadystatechange = function(){
+    if (xhr.readyState !== 4 || done) return;
+    var d = null;
+    try { if (xhr.responseText) d = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status === 200 && d && d.ok) { finish(null, d); return; }
+    finish(makeErr(xhr, d), null);
+  };
+  xhr.onerror = function(){
+    if (done) return;
+    finish({ status: 0, code: 'network', line: 'network error', detail: '' }, null);
+  };
+  xhr.send(body ? JSON.stringify(body) : null);
+}
+
+var adbdNext = '';
+var adbdBusy = false;
+var adbdPending = '';
+var adbdTransitionTimer = null;
+
+function infoRow(label, val){
+  var div = document.createElement('div');
+  var k = document.createElement('span');
+  k.className = 'k';
+  k.textContent = label + ': ';
+  var v = document.createElement('span');
+  v.textContent = (val == null || val === '') ? '-' : String(val);
+  div.appendChild(k);
+  div.appendChild(v);
+  return div;
+}
+
+function adbdTransitionText(tr){
+  if (tr === 'starting') return '启动中...';
+  if (tr === 'stopping') return '停止中...';
+  return '';
+}
+
+function clearAdbdTransitionTimer(){
+  if (adbdTransitionTimer) {
+    clearTimeout(adbdTransitionTimer);
+    adbdTransitionTimer = null;
+  }
+}
+
+function scheduleAdbdTransitionCheck(){
+  if (adbdTransitionTimer) return;
+  adbdTransitionTimer = setTimeout(function(){
+    adbdTransitionTimer = null;
+    if (!adbdBusy) checkAdbd(true);
+  }, 1000);
+}
+
+function setAdbdBusy(on){
+  adbdBusy = on;
+  var checkBtn = $('adbd-check');
+  if (checkBtn) checkBtn.disabled = on;
+  if (on) {
+    $('adbd-toggle').disabled = true;
+    $('adbd-port').disabled = true;
+  }
+}
+
+function renderAdbd(st){
+  var box = $('adbd-info');
+  box.innerHTML = '';
+  box.appendChild(infoRow('platform', st.platform));
+  box.appendChild(infoRow('supported', st.supported ? 'yes' : 'no'));
+  box.appendChild(infoRow('root', st.root ? 'yes' : 'no'));
+  box.appendChild(infoRow('state', st.state));
+  box.appendChild(infoRow('transition', st.transition || ''));
+  box.appendChild(infoRow('prop_port', st.prop_port));
+  box.appendChild(infoRow('tcp_port', st.tcp_port));
+  box.appendChild(infoRow('adbd_running', st.adbd_running ? 'yes' : 'no'));
+  box.appendChild(infoRow('pid', st.pid));
+  box.appendChild(infoRow('listen', st.listen ? st.listen + (st.listen_verified ? '' : ' (未校验)') : (st.listen_verified ? '(未监听)' : '(未校验)')));
+  box.appendChild(infoRow('blocked_reason', st.blocked_reason));
+  box.appendChild(infoRow('startup_error', st.startup_error));
+  var shellRoot = $('shell-root');
+  shellRoot.disabled = !st.root;
+  if (!st.root) shellRoot.checked = false;
+  adbdNext = st.next_action || '';
+  var btn = $('adbd-toggle');
+  var portInput = $('adbd-port');
+  if (adbdNext === 'start') {
+    btn.textContent = '启动 adbd';
+    btn.disabled = false;
+    portInput.disabled = false;
+  } else if (adbdNext === 'stop') {
+    btn.textContent = '停止 adbd';
+    btn.disabled = false;
+    portInput.disabled = true;
+  } else {
+    btn.textContent = st.state === 'enabled' ? '停止 adbd' : '启动 adbd';
+    btn.disabled = true;
+    portInput.disabled = st.state === 'enabled';
+  }
+  if (!portInput.value && st.default_port) portInput.value = String(st.default_port);
+  var tr = adbdPending || st.transition || '';
+  if (tr) {
+    btn.textContent = adbdTransitionText(tr);
+    btn.disabled = true;
+    portInput.disabled = true;
+  }
+  if (adbdBusy) {
+    btn.disabled = true;
+    portInput.disabled = true;
+  }
+  $('adbd-progress').textContent = tr ? adbdTransitionText(tr) : '';
+  if (st.transition && !adbdBusy && !adbdPending) {
+    scheduleAdbdTransitionCheck();
+  } else if (!st.transition && !adbdPending) {
+    clearAdbdTransitionTimer();
+  }
+}
+
+function checkAdbd(keepMsg){
+  if (adbdBusy) return;
+  setAdbdBusy(true);
+  apiRequest('GET', '/api/adbd?action=adbd_check', null, function(err, d){
+    if (err) {
+      setAdbdBusy(false);
+      adbdPending = '';
+      clearAdbdTransitionTimer();
+      $('adbd-progress').textContent = '';
+      setErr($('adbd-msg'), err);
+      $('adbd-toggle').disabled = true;
+      return;
+    }
+    adbdPending = '';
+    setAdbdBusy(false);
+    if (!keepMsg) clearErr($('adbd-msg'));
+    renderAdbd(d);
+  });
+}
+
+function toggleAdbd(){
+  if (adbdBusy || !adbdNext) return;
+  var body = { action: 'adbd' };
+  if (adbdNext === 'start') {
+    var raw = $('adbd-port').value;
+    if (!/^[0-9]+$/.test(raw)) {
+      setErr($('adbd-msg'), { line: 'HTTP 400 [bad_port]: 端口必须是整数', detail: '端口必须是 1024-65535' });
+      return;
+    }
+    var port = parseInt(raw, 10);
+    if (port < 1024 || port > 65535) {
+      setErr($('adbd-msg'), { line: 'HTTP 400 [bad_port]: 端口必须是 1024-65535', detail: '' });
+      return;
+    }
+    body.enable = true;
+    body.port = port;
+  } else {
+    body.enable = false;
+  }
+  adbdPending = (adbdNext === 'start') ? 'starting' : 'stopping';
+  clearAdbdTransitionTimer();
+  setAdbdBusy(true);
+  $('adbd-toggle').textContent = adbdTransitionText(adbdPending);
+  $('adbd-progress').textContent = adbdTransitionText(adbdPending);
+  apiRequest('POST', '/api/adbd', body, function(err, d){
+    if (err) {
+      adbdPending = '';
+      $('adbd-progress').textContent = '';
+      setErr($('adbd-msg'), err);
+      setAdbdBusy(false);
+      checkAdbd(true);
+      return;
+    }
+    clearErr($('adbd-msg'));
+    if (d.status) renderAdbd(d.status);
+    setAdbdBusy(false);
+    checkAdbd();
+  });
+}
+
+var shellBusy = false;
+
+function runShell(){
+  if (shellBusy) return;
+  var cmd = $('shell-cmd').value;
+  if (!cmd.replace(/\s+/g, '')) {
+    setErr($('shell-msg'), { line: 'HTTP 400 [bad_request]: cmd is required', detail: '' });
+    return;
+  }
+  shellBusy = true;
+  clearErr($('shell-msg'));
+  $('shell-info').textContent = '执行中...';
+  apiRequest('POST', '/api/adbd', { action: 'shell', cmd: cmd, root: $('shell-root').checked }, function(err, d){
+    shellBusy = false;
+    if (err) {
+      $('shell-info').textContent = '';
+      setErr($('shell-msg'), err);
+      if (err.code === 'shell_timeout' && err.detail) $('shell-out').textContent = err.detail;
+      return;
+    }
+    clearErr($('shell-msg'));
+    $('shell-out').textContent = d.output || '(no output)';
+    $('shell-info').textContent = 'exit ' + d.exit_code + (d.truncated ? ' (truncated)' : '');
+  });
+}
+
+var logCursor = null;
+var logBusy = false;
+var logTimer = null;
+var logChunks = [];
+var logTotalDisplayLines = 0;
+var logTotalRealLines = 0;
+var logTotalRealBytes = 0;
+var logGen = 0;
+var logPaused = false;
+var logPausedAt = 0;
+var logResumePending = null;
+var logPendingSep = '';
+var LOG_POLL_MS = 5000;
+var LOG_RETRY_MS = 10000;
+var LOG_KEEP_LINES = 20;
+var LOG_DEFAULT_MAX_LINES = 3000;
+var LOG_MIN_MAX_LINES = 100;
+var LOG_MAX_MAX_LINES = 10000;
+var logMaxLines = LOG_DEFAULT_MAX_LINES;
+var LOG_CHUNK_MAX = 120;
+
+function formatGap(ms){
+  if (ms < 0) ms = 0;
+  if (ms < 1000) return Math.floor(ms) + 'ms';
+  var s = Math.floor(ms / 1000);
+  if (s < 60) return s + 's';
+  var m = Math.floor(s / 60);
+  var sec = s % 60;
+  if (m < 60) return m + 'm ' + sec + 's';
+  var h = Math.floor(m / 60);
+  var min = m % 60;
+  return h + 'h ' + min + 'm';
+}
+
+function utf8Len(s){
+  var n = 0;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    if (c < 0x80) {
+      n += 1;
+    } else if (c < 0x800) {
+      n += 2;
+    } else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) {
+      var c2 = s.charCodeAt(i + 1);
+      if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
+        n += 4;
+        i++;
+      } else {
+        n += 3;
+      }
+    } else {
+      n += 3;
+    }
+  }
+  return n;
+}
+
+function parseLogTS(line){
+  var m = /^([0-9]+(?:\.[0-9]+)?)/.exec(line.replace(/^\s+/, ''));
+  if (!m) return 0;
+  var ts = parseFloat(m[1]);
+  if (isNaN(ts) || ts <= 0) return 0;
+  return ts;
+}
+
+function logChunkMeta(chunk){
+  var realCount = 0;
+  var realBytes = 0;
+  var firstTS = 0;
+  var lastTS = 0;
+  for (var i = 0; i < chunk.lines.length; i++) {
+    var line = chunk.lines[i];
+    var ts = parseLogTS(line);
+    if (ts > 0) {
+      realCount++;
+      realBytes += utf8Len(line);
+      if (!firstTS) firstTS = ts;
+      lastTS = ts;
+    }
+  }
+  chunk.realCount = realCount;
+  chunk.realBytes = realBytes;
+  chunk.firstTS = firstTS;
+  chunk.lastTS = lastTS;
+}
+
+function logNewChunk(lines){
+  var node = document.createElement('div');
+  node.className = 'log-chunk';
+  node.textContent = lines.join('\n');
+  var chunk = { node: node, lines: lines.slice(0), realCount: 0, realBytes: 0, firstTS: 0, lastTS: 0 };
+  logChunkMeta(chunk);
+  return chunk;
+}
+
+function clearLogDisplay(){
+  var box = $('adbd-log');
+  while (box.firstChild) box.removeChild(box.firstChild);
+  logChunks = [];
+  logTotalDisplayLines = 0;
+  logTotalRealLines = 0;
+  logTotalRealBytes = 0;
+}
+
+function trimLogToMax(maxLines){
+  var box = $('adbd-log');
+  while (logTotalDisplayLines > maxLines && logChunks.length > 0) {
+    var first = logChunks[0];
+    var excess = logTotalDisplayLines - maxLines;
+    if (excess >= first.lines.length) {
+      box.removeChild(first.node);
+      logChunks.shift();
+      logTotalDisplayLines -= first.lines.length;
+      logTotalRealLines -= first.realCount;
+      logTotalRealBytes -= first.realBytes;
+    } else {
+      var oldReal = first.realCount;
+      var oldBytes = first.realBytes;
+      first.lines = first.lines.slice(excess);
+      first.node.textContent = first.lines.join('\n');
+      logChunkMeta(first);
+      logTotalDisplayLines -= excess;
+      logTotalRealLines += first.realCount - oldReal;
+      logTotalRealBytes += first.realBytes - oldBytes;
+    }
+  }
+}
+
+function formatBytes(n){
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / (1024 * 1024)).toFixed(2) + ' MB';
+}
+
+function updateLogStats(){
+  var el = $('log-stats');
+  if (logTotalRealLines === 0) {
+    el.textContent = '时间跨度 - · 行数 0 · 字节 0 B';
+    el.title = '';
+    return;
+  }
+  var firstTS = 0;
+  var lastTS = 0;
+  for (var i = 0; i < logChunks.length; i++) {
+    if (logChunks[i].firstTS) {
+      firstTS = logChunks[i].firstTS;
+      break;
+    }
+  }
+  for (var j = logChunks.length - 1; j >= 0; j--) {
+    if (logChunks[j].lastTS) {
+      lastTS = logChunks[j].lastTS;
+      break;
+    }
+  }
+  var spanMs = 0;
+  if (firstTS && lastTS && lastTS >= firstTS) spanMs = (lastTS - firstTS) * 1000;
+  el.textContent = '时间跨度 ' + formatGap(spanMs) + ' · 行数 ' + logTotalRealLines + ' · 字节 ' + formatBytes(logTotalRealBytes);
+  el.title = '精确字节数: ' + logTotalRealBytes + ' B';
+}
+
+function appendLogLines(newLines){
+  if (!newLines || newLines.length === 0) return;
+  var box = $('adbd-log');
+  var frag = null;
+  var i = 0;
+  while (i < newLines.length) {
+    var tail = logChunks.length ? logChunks[logChunks.length - 1] : null;
+    if (tail && tail.lines.length < LOG_CHUNK_MAX) {
+      var add = Math.min(LOG_CHUNK_MAX - tail.lines.length, newLines.length - i);
+      var oldReal = tail.realCount;
+      var oldBytes = tail.realBytes;
+      for (var k = 0; k < add; k++) tail.lines.push(newLines[i + k]);
+      tail.node.textContent = tail.lines.join('\n');
+      logChunkMeta(tail);
+      logTotalDisplayLines += add;
+      logTotalRealLines += tail.realCount - oldReal;
+      logTotalRealBytes += tail.realBytes - oldBytes;
+      i += add;
+    } else {
+      var take = Math.min(LOG_CHUNK_MAX, newLines.length - i);
+      var chunk = logNewChunk(newLines.slice(i, i + take));
+      if (!frag) frag = document.createDocumentFragment();
+      frag.appendChild(chunk.node);
+      logChunks.push(chunk);
+      logTotalDisplayLines += chunk.lines.length;
+      logTotalRealLines += chunk.realCount;
+      logTotalRealBytes += chunk.realBytes;
+      i += take;
+    }
+  }
+  if (frag) box.appendChild(frag);
+  trimLogToMax(logMaxLines);
+  updateLogStats();
+  box.scrollTop = box.scrollHeight;
+}
+
+function applyLogLines(mode, sep, lines){
+  var newLines = [];
+  if (sep) newLines.push(sep);
+  if (lines && lines.length) {
+    for (var i = 0; i < lines.length; i++) newLines.push(lines[i]);
+  }
+  if (mode === 'latest') clearLogDisplay();
+  if (newLines.length) appendLogLines(newLines);
+  else updateLogStats();
+}
+
+function scheduleLog(ms){
+  if (logTimer) {
+    clearTimeout(logTimer);
+    logTimer = null;
+  }
+  if (logPaused) return;
+  logTimer = setTimeout(pollLog, ms);
+}
+
+function pauseLog(){
+  if (logPaused) return;
+  logPaused = true;
+  logPausedAt = Date.now();
+  logGen++;
+  logResumePending = null;
+  if (logTimer) {
+    clearTimeout(logTimer);
+    logTimer = null;
+  }
+  $('log-pause').textContent = '恢复日志';
+  $('log-refresh').disabled = true;
+}
+
+function resumeLog(){
+  if (!logPaused) return;
+  var gap = Math.max(0, Date.now() - logPausedAt);
+  logPaused = false;
+  logPausedAt = 0;
+  $('log-pause').textContent = '暂停日志';
+  $('log-refresh').disabled = false;
+  if (logBusy) {
+    logResumePending = gap;
+    return;
+  }
+  requestLog(gap);
+}
+
+function toggleLogPause(){
+  if (logPaused) resumeLog();
+  else pauseLog();
+}
+
+function logResumeSep(d, gapFallback){
+  var n = d.max_lines || 120;
+  var gapText = formatGap(d.gap_ms != null ? d.gap_ms : gapFallback);
+  if (!d.skipped) return '--- 暂停 ' + gapText + '，恢复补取 ---';
+  if (d.reason === 'paused_too_long') return '--- 暂停 ' + gapText + '，已跳至最新 ' + n + ' 条 ---';
+  if (d.reason === 'too_many_logs') return '--- 暂停 ' + gapText + '，日志过多已跳至最新 ' + n + ' 条 ---';
+  if (d.reason === 'since_timeout' || d.reason === 'since_failed') return '--- 暂停 ' + gapText + '，补取失败已跳至最新 ' + n + ' 条 ---';
+  return '--- 暂停 ' + gapText + '，已跳至最新 ' + n + ' 条 ---';
+}
+
+function requestLog(gapMs){
+  if (logBusy) return;
+  logBusy = true;
+  var gen = logGen;
+  var isResume = gapMs != null;
+  var url = '/api/adbd?action=log';
+  if (logCursor != null) url += '&cursor=' + encodeURIComponent(logCursor);
+  if (isResume && logCursor != null) url += '&gap_ms=' + encodeURIComponent(String(gapMs));
+  apiRequest('GET', url, null, function(err, d){
+    logBusy = false;
+    if (gen !== logGen) {
+      if (!logPaused) {
+        if (logResumePending != null) {
+          var pendingGap = logResumePending;
+          logResumePending = null;
+          requestLog(pendingGap);
+        } else if (logCursor == null) {
+          requestLog(null);
+        }
+      }
+      return;
+    }
+    if (logPaused) return;
+    if (err) {
+      setErr($('log-msg'), err);
+      if (isResume || err.code === 'bad_cursor' || err.code === 'bad_gap') logCursor = null;
+      if (!logPaused) scheduleLog(LOG_RETRY_MS);
+      return;
+    }
+    clearErr($('log-msg'));
+    var mode = d.mode || 'latest';
+    if (isResume && logCursor != null) {
+      logPendingSep = logResumeSep(d, gapMs);
+    }
+    var sep = '';
+    if (logPendingSep) {
+      sep = logPendingSep;
+      logPendingSep = '';
+    }
+    applyLogLines(mode, sep, d.lines);
+    logCursor = d.cursor ? d.cursor : null;
+    if (d.has_more) scheduleLog(0);
+    else scheduleLog(LOG_POLL_MS);
+  });
+}
+
+function pollLog(){ requestLog(null); }
+
+function reloadLog(){
+  if (logPaused) return;
+  logGen++;
+  logPendingSep = '';
+  logResumePending = null;
+  logCursor = null;
+  clearLogDisplay();
+  updateLogStats();
+  if (logTimer) {
+    clearTimeout(logTimer);
+    logTimer = null;
+  }
+  if (!logBusy) requestLog(null);
+}
+
+function clearLogKeep20(){
+  var kept = [];
+  for (var i = logChunks.length - 1; i >= 0 && kept.length < LOG_KEEP_LINES; i--) {
+    var lines = logChunks[i].lines;
+    for (var j = lines.length - 1; j >= 0 && kept.length < LOG_KEEP_LINES; j--) {
+      kept.unshift(lines[j]);
+    }
+  }
+  clearLogDisplay();
+  if (kept.length) appendLogLines(kept);
+  else updateLogStats();
+}
+
+function applyLogMaxLines(){
+  var raw = $('log-max-lines').value.replace(/\s+/g, '');
+  if (!/^[0-9]+$/.test(raw)) {
+    setErr($('log-msg'), { line: '最大行数需为 100-10000', detail: '' });
+    return;
+  }
+  var n = parseInt(raw, 10);
+  if (n < LOG_MIN_MAX_LINES || n > LOG_MAX_MAX_LINES) {
+    setErr($('log-msg'), { line: '最大行数需为 100-10000', detail: '' });
+    return;
+  }
+  logMaxLines = n;
+  if (logTotalDisplayLines > logMaxLines) {
+    trimLogToMax(logMaxLines);
+    updateLogStats();
+  }
+}
+
+window.onunload = function(){
+  clearAdbdTransitionTimer();
+  if (logTimer) {
+    clearTimeout(logTimer);
+    logTimer = null;
+  }
+};
+
+checkAdbd();
+pollLog();
+</script>
+</body>
+</html>

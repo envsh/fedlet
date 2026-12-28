@@ -4,6 +4,7 @@
     { path: '/p2pin/index',   label: 'p2put'  },
     { path: '/fedlet/config', label: 'Config' },
     { path: '/fedlet/sysinfo', label: 'Sysinfo' },
+    { path: '/fedlet/adbd', label: 'ADBd' },
     { path: '/fedlet/aryterlink', label: 'AryterLink' },
     { path: '/fedlet/plainapp', label: 'PlainApp' },
     { path: '/fedlet/unicntv', label: 'Unicntv' },

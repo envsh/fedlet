@@ -157,6 +157,7 @@ func main() {
 	mozpushUAID := flag.String("mozpush-uaid", "", "预注册的 Mozilla UAID(如 mozpush-reguaid.sh 输出);填了则启动 mobsub(订阅;自发送需 -mozpush-endpoint)")
 	mozpushEndpoint := flag.String("mozpush-endpoint", "", "预注册的 Mozilla endpoint(如 mozpush-reguaid.sh 输出);自发送回环目标(空则不自发送)")
 	flag.Parse()
+	adbdStartupHook()
 	loadMultiSourceConfig()
 	seedFromFlags(flag.CommandLine)
 
