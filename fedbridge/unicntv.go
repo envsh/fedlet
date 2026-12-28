@@ -44,13 +44,61 @@ type unicntvDMMessage struct {
 type unicntvDMHistory struct {
 	mu     sync.Mutex
 	byPeer map[string][]unicntvDMMessage
+	path   string
 }
 
-var unicntvDMs = &unicntvDMHistory{byPeer: make(map[string][]unicntvDMMessage)}
+var unicntvDMs = newUnicntvDMHistory()
 
-func (h *unicntvDMHistory) add(peer string, msg unicntvDMMessage) {
-	if peer == "" {
+func unicntvDMHistoryPath() string {
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".config", "fedlet", "unicntv-dm.json")
+	}
+	return filepath.Join(os.TempDir(), "fedlet-unicntv-dm.json")
+}
+
+func newUnicntvDMHistory() *unicntvDMHistory {
+	h := &unicntvDMHistory{
+		byPeer: make(map[string][]unicntvDMMessage),
+		path:   unicntvDMHistoryPath(),
+	}
+	h.load()
+	return h
+}
+
+func (h *unicntvDMHistory) load() {
+	data, err := os.ReadFile(h.path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("unicntv: load dm history: %v", err)
+		}
 		return
+	}
+	var loaded map[string][]unicntvDMMessage
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		log.Printf("unicntv: load dm history: %v", err)
+		return
+	}
+	for peer, list := range loaded {
+		if peer == "" || len(list) == 0 {
+			continue
+		}
+		if len(list) > unicntvMaxDMHistory {
+			list = list[len(list)-unicntvMaxDMHistory:]
+		}
+		h.byPeer[peer] = list
+	}
+}
+
+func (h *unicntvDMHistory) saveLocked() error {
+	if h.path == "" {
+		return nil
+	}
+	return unicntvWriteJSONAtomic(h.path, h.byPeer)
+}
+
+func (h *unicntvDMHistory) add(peer string, msg unicntvDMMessage) error {
+	if peer == "" {
+		return nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -59,6 +107,7 @@ func (h *unicntvDMHistory) add(peer string, msg unicntvDMMessage) {
 		list = list[len(list)-unicntvMaxDMHistory:]
 	}
 	h.byPeer[peer] = list
+	return h.saveLocked()
 }
 
 func (h *unicntvDMHistory) list(peer string) []unicntvDMMessage {
@@ -105,17 +154,100 @@ func unicntvFilesDir() string {
 	return filepath.Join(os.TempDir(), "fedlet-unicntv-files")
 }
 
+func (s *unicntvFileStore) metaPath() string {
+	return filepath.Join(s.dir, "meta.json")
+}
+
 func newUnicntvFileStore() *unicntvFileStore {
-	return &unicntvFileStore{
+	s := &unicntvFileStore{
 		dir:  unicntvFilesDir(),
 		meta: make(map[string]unicntvFileMeta),
 	}
+	s.load()
+	return s
 }
 
-func (s *unicntvFileStore) add(meta unicntvFileMeta) {
+func (s *unicntvFileStore) load() {
+	data, err := os.ReadFile(s.metaPath())
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("unicntv: load file meta: %v", err)
+		}
+		s.scanOrphans()
+		return
+	}
+	var metas []unicntvFileMeta
+	if err := json.Unmarshal(data, &metas); err != nil {
+		log.Printf("unicntv: load file meta: %v", err)
+		s.scanOrphans()
+		return
+	}
+	for _, meta := range metas {
+		if !validUnicntvFileID(meta.ID) {
+			continue
+		}
+		if meta.Dir != "shared" && meta.Dir != "received" {
+			continue
+		}
+		path := filepath.Join(s.dir, meta.ID)
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if meta.Name == "" {
+			meta.Name = meta.ID
+		}
+		if meta.TS <= 0 {
+			meta.TS = info.ModTime().UnixMilli()
+		}
+		meta.Path = path
+		meta.Size = info.Size()
+		s.meta[meta.ID] = meta
+	}
+}
+
+func (s *unicntvFileStore) scanOrphans() {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		id := e.Name()
+		if id == "meta.json" || id == "meta.json.tmp" || !validUnicntvFileID(id) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.IsDir() {
+			continue
+		}
+		s.meta[id] = unicntvFileMeta{
+			ID:   id,
+			Name: id,
+			Size: info.Size(),
+			TS:   info.ModTime().UnixMilli(),
+			Dir:  "received",
+			Path: filepath.Join(s.dir, id),
+		}
+	}
+}
+
+func (s *unicntvFileStore) saveLocked() error {
+	metas := make([]unicntvFileMeta, 0, len(s.meta))
+	for _, m := range s.meta {
+		metas = append(metas, m)
+	}
+	sort.Slice(metas, func(i, j int) bool { return metas[i].ID < metas[j].ID })
+	return unicntvWriteJSONAtomic(s.metaPath(), metas)
+}
+
+func (s *unicntvFileStore) add(meta unicntvFileMeta) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.meta[meta.ID] = meta
-	s.mu.Unlock()
+	return s.saveLocked()
 }
 
 func (s *unicntvFileStore) get(id string) (unicntvFileMeta, bool) {
@@ -228,6 +360,25 @@ func unicntvGuard(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+func unicntvWriteJSONAtomic(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 func unicntvNewID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -261,13 +412,15 @@ func handleUnicntvDMStream(s network.Stream) {
 		if ts == 0 {
 			ts = time.Now().UnixMilli()
 		}
-		unicntvDMs.add(remote, unicntvDMMessage{
+		if err := unicntvDMs.add(remote, unicntvDMMessage{
 			From:    remote,
 			To:      unicntvLocalPeerID(),
 			Content: req.Content,
 			TS:      ts,
 			Self:    false,
-		})
+		}); err != nil {
+			log.Printf("unicntv: save dm history: %v", err)
+		}
 	})
 	if err != nil {
 		log.Printf("unicntv: dm stream from %s: %v", remote, err)
@@ -306,13 +459,15 @@ func handleUnicntvDM(w http.ResponseWriter, r *http.Request) {
 			writeUnicntvErr(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		unicntvDMs.add(req.PeerID, unicntvDMMessage{
+		if err := unicntvDMs.add(req.PeerID, unicntvDMMessage{
 			From:    unicntvLocalPeerID(),
 			To:      req.PeerID,
 			Content: req.Content,
 			TS:      time.Now().UnixMilli(),
 			Self:    true,
-		})
+		}); err != nil {
+			log.Printf("unicntv: save dm history: %v", err)
+		}
 		writeUnicntvJSON(w, map[string]any{"ok": true, "peer_id": req.PeerID})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -415,7 +570,9 @@ func handleUnicntvFileUpload(w http.ResponseWriter, r *http.Request) {
 			Dir:  "shared",
 			Path: finalPath,
 		}
-		unicntvFiles.add(meta)
+		if err := unicntvFiles.add(meta); err != nil {
+			log.Printf("unicntv: save file meta: %v", err)
+		}
 		announced := true
 		announceErr := ""
 		if err := publishBytes(unicntv.TopicFile, []byte(id)); err != nil {
@@ -523,7 +680,9 @@ func handleUnicntvFileFetch(w http.ResponseWriter, r *http.Request) {
 		Dir:  "received",
 		Path: finalPath,
 	}
-	unicntvFiles.add(meta)
+	if err := unicntvFiles.add(meta); err != nil {
+		log.Printf("unicntv: save file meta: %v", err)
+	}
 	writeUnicntvJSON(w, map[string]any{"ok": true, "id": meta.ID, "size": meta.Size})
 }
 
