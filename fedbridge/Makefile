@@ -44,11 +44,12 @@ min: TAGS := curlrt,curlfp,nodht,nopubsub,nowatchdog
 min: all
 
 # about 28M, with noauth proto
+# for bak osx
 min2: TAGS := curlrt,curlfp,nodht,nopubsub,nowatchdog,toutiao,weibo,coolapk,hongguo
 min2: all
 
 NDK_DIR = /opt/android-ndk
-# NDK_DIR = /opt/android-ndk-r26b
+# NDK_DIR = /opt/android-ndk-r25c
 NDK_HOST = $(shell uname -s | tr A-Z a-z)-x86_64
 LLVM_DIR = $(NDK_DIR)/toolchains/llvm/prebuilt/$(NDK_HOST)
 ANDROID_API ?= 23
