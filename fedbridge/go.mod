@@ -21,6 +21,9 @@ replace github.com/envsh/fedlet => ../
 require github.com/kitech/touse/curlfp v0.0.0
 replace github.com/kitech/touse/curlfp => ../../touse/curlfp
 
+require github.com/kitech/mkuse/koneta v0.0.0
+replace github.com/kitech/mkuse/koneta => ../../mkuse/koneta
+
 require (
 	filippo.io/bigmod v0.1.1-0.20260103110540-f8a47775ebe5 // indirect
 	filippo.io/keygen v1.0.0 // indirect
