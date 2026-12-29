@@ -31,6 +31,13 @@ a:hover{text-decoration:underline}
 .row{margin:4px 0}
 .chat-log{min-height:120px;max-height:360px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;margin-top:8px;font-size:13px}
 .chat-log div{margin:2px 0;word-wrap:break-word;word-break:break-all}
+.chat-layout{display:table;width:100%;table-layout:fixed;margin-top:8px}
+.chat-main{display:table-cell;vertical-align:top;padding-right:10px}
+.chat-side{display:table-cell;width:220px;vertical-align:top}
+.chat-layout .chat-log{margin-top:0}
+.chat-peers-title{font-size:12px;color:#8b949e;margin:0 0 6px}
+.chat-peers{min-height:120px;max-height:360px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px;font-size:12px;font-family:'SF Mono','Consolas','Liberation Mono',monospace}
+.chat-peers div{margin:2px 0;word-wrap:break-word;word-break:break-all}
 #page-msg,.err-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-o-text-overflow:ellipsis}
 @media (max-width:600px){
   body{padding:10px}
@@ -40,6 +47,9 @@ a:hover{text-decoration:underline}
   input,select,textarea{max-width:100%}
   button{margin:2px 4px 2px 0}
   pre{max-height:240px}
+  .chat-layout,.chat-main,.chat-side{display:block;width:auto;padding-right:0}
+  .chat-side{margin-top:10px}
+  .chat-peers{max-height:200px}
 }
 </style>
 </head>
@@ -96,7 +106,16 @@ a:hover{text-decoration:underline}
 <div id="pane-chat" style="display:none">
   <div class="card">
     <h2>公共聊天 <span class="hint" id="chat-status">topic=universal-connectivity</span></h2>
-    <div id="chat-log" class="chat-log"></div>
+    <div class="chat-layout">
+      <div class="chat-main">
+        <div id="chat-log" class="chat-log"></div>
+      </div>
+      <div class="chat-side">
+        <div class="chat-peers-title">Peers <span id="chat-peers-count" class="hint"></span></div>
+        <div id="chat-peers-msg" class="err-line"></div>
+        <div id="chat-peers-list" class="chat-peers">加载中...</div>
+      </div>
+    </div>
     <div class="row">
       <input id="chat-input" type="text" size="60" placeholder="消息">
       <button id="chat-send" onclick="sendChat()" title="发送到公共聊天">发送</button>
@@ -228,6 +247,11 @@ function showTab(name){
   for(var j=0;j<panes.length;j++){
     var pane=$('pane-'+panes[j]);
     if(pane) pane.style.display=(panes[j]===name)?'':'none';
+  }
+  if(name==='chat'){
+    loadTopicPeers();
+  } else {
+    stopTopicPeers();
   }
 }
 function request(method,url,body,headers,cb){
@@ -411,10 +435,21 @@ function dialPeer(){
 var chatAfter=0;
 var chatSeen={};
 var eventBusy=false;
-function addChatLine(tag,text){
+function fmtChatTime(eventId){
+  if(!eventId) return '';
+  var ms=Math.floor(eventId/1000000);
+  var d=new Date(ms);
+  if(isNaN(d.getTime())) return '';
+  var h=d.getHours(),m=d.getMinutes(),s=d.getSeconds();
+  return (h<10?'0':'')+h+':'+(m<10?'0':'')+m+':'+(s<10?'0':'')+s;
+}
+function addChatLine(tag,text,eventId){
   var log=$('chat-log');
   var div=document.createElement('div');
-  div.innerHTML='<span class="hint">'+esc(tag)+'</span> '+esc(text);
+  var t=fmtChatTime(eventId);
+  var prefix=(t?t+' ':'')+tag;
+  div.innerHTML='<span class="hint">'+esc(prefix)+'</span> '+esc(text);
+  if(eventId) div.title=new Date(Math.floor(eventId/1000000)).toLocaleString();
   log.appendChild(div);
   while(log.childNodes.length>300) log.removeChild(log.firstChild);
   log.scrollTop=log.scrollHeight;
@@ -481,7 +516,7 @@ function handleEvent(ev){
       if(chatSeen[key]) return;
       chatSeen[key]=true;
     }
-    addChatLine(tag,data);
+    addChatLine(tag,data,eid);
   }else if(topic==='universal-connectivity-file'){
     noteFileAnnounce(from,data);
   }
@@ -491,7 +526,7 @@ function pollEvents(){
   eventBusy=true;
   var xhr=new XMLHttpRequest();
   var finished=false;
-  var url='/p2pin/events?topic=universal-connectivity,universal-connectivity-file';
+  var url='/p2pin/events?topic=universal-connectivity,universal-connectivity-file,universal-connectivity-browser-peer-discovery';
   if(chatAfter>0) url+='&after='+chatAfter;
   xhr.open('GET',url,true);
   xhr.onreadystatechange=function(){
@@ -525,6 +560,97 @@ function pollEvents(){
   };
   xhr.send(null);
 }
+var CHAT_PEERS_POLL_MS = 15000;
+var chatPeersBusy = false;
+var chatPeersTimer = null;
+
+function chatPeersVisible(){
+  var pane=$('pane-chat');
+  return pane && pane.style.display !== 'none';
+}
+
+function stopTopicPeers(){
+  if(chatPeersTimer){
+    clearTimeout(chatPeersTimer);
+    chatPeersTimer = null;
+  }
+}
+
+function scheduleTopicPeers(){
+  stopTopicPeers();
+  if(!chatPeersVisible()) return;
+  chatPeersTimer = setTimeout(function(){
+    chatPeersTimer = null;
+    loadTopicPeers();
+  }, CHAT_PEERS_POLL_MS);
+}
+
+function loadTopicPeers(){
+  if(chatPeersBusy) return;
+  chatPeersBusy = true;
+  getJSON('/p2pin/topics',function(err,d){
+    chatPeersBusy = false;
+    if(!chatPeersVisible()) return;
+    if(err){
+      showErrLine($('chat-peers-msg'),err);
+      scheduleTopicPeers();
+      return;
+    }
+    showErrLine($('chat-peers-msg'),'');
+    var entry = null;
+    if(d && typeof d.length === 'number'){
+      for(var i=0;i<d.length;i++){
+        if(d[i] && d[i].topic === 'universal-connectivity'){
+          entry = d[i];
+          break;
+        }
+      }
+    }
+    var peers = (entry && entry.peers && entry.peers.length) ? entry.peers.slice(0) : [];
+    peers.sort();
+    $('chat-peers-count').textContent = peers.length ? '('+peers.length+')' : '';
+    var box = $('chat-peers-list');
+    box.innerHTML = '';
+    if(!peers.length){
+      box.appendChild(document.createTextNode(entry ? '暂无 peer' : '未找到 topic'));
+    } else {
+      for(var j=0;j<peers.length;j++){
+        var pid = String(peers[j]);
+        var row = document.createElement('div');
+        row.textContent = pid.length > 14 ? pid.slice(0,6)+'…'+pid.slice(-6) : pid;
+        row.title = pid;
+        box.appendChild(row);
+      }
+    }
+    scheduleTopicPeers();
+  });
+}
+var CHAT_HISTORY_KEY = 'unicntv_chat_history';
+var CHAT_HISTORY_MAX = 15;
+var chatHistory = [];
+var chatHistIdx = -1;
+var chatHistDraft = '';
+try {
+  var chatHistoryRaw = sessionStorage.getItem(CHAT_HISTORY_KEY);
+  if (chatHistoryRaw) {
+    var chatHistoryArr = JSON.parse(chatHistoryRaw);
+    if (Object.prototype.toString.call(chatHistoryArr) === '[object Array]') {
+      for (var chatHistoryI = 0; chatHistoryI < chatHistoryArr.length; chatHistoryI++) {
+        if (typeof chatHistoryArr[chatHistoryI] === 'string') {
+          chatHistory.push(chatHistoryArr[chatHistoryI]);
+        }
+      }
+      if (chatHistory.length > CHAT_HISTORY_MAX) {
+        chatHistory = chatHistory.slice(chatHistory.length - CHAT_HISTORY_MAX);
+      }
+    }
+  }
+} catch (e) {}
+
+function saveChatHistory(){
+  try { sessionStorage.setItem(CHAT_HISTORY_KEY, JSON.stringify(chatHistory)); } catch (e) {}
+}
+
 function sendChat(){
   if(chatSending) return;
   var input=$('chat-input');
@@ -549,6 +675,17 @@ function sendChat(){
     }
     input.value='';
     showMsg('');
+    var lastChat = chatHistory.length ? chatHistory[chatHistory.length - 1] : '';
+    if (lastChat !== text) {
+      chatHistory.push(text);
+      if (chatHistory.length > CHAT_HISTORY_MAX) {
+        chatHistory = chatHistory.slice(chatHistory.length - CHAT_HISTORY_MAX);
+      }
+      saveChatHistory();
+    }
+    chatHistIdx = -1;
+    chatHistDraft = '';
+    loadTopicPeers();
   };
   xhr.onerror=function(){
     if(done) return;
@@ -723,6 +860,37 @@ function announceFile(id,btn){
     showMsg('已重新公告 '+id);
   });
 }
+
+window.onunload = function(){ stopTopicPeers(); };
+
+$('chat-input').onkeydown = function(e){
+  e = e || window.event;
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  var k = e.keyCode || e.which;
+  var input = this;
+  if (k === 38) {
+    if (!chatHistory.length) return false;
+    if (chatHistIdx === -1) {
+      chatHistDraft = input.value;
+      chatHistIdx = chatHistory.length - 1;
+    } else if (chatHistIdx > 0) {
+      chatHistIdx--;
+    }
+    input.value = chatHistory[chatHistIdx];
+    return false;
+  }
+  if (k === 40) {
+    if (chatHistIdx === -1) return;
+    if (chatHistIdx < chatHistory.length - 1) {
+      chatHistIdx++;
+      input.value = chatHistory[chatHistIdx];
+    } else {
+      chatHistIdx = -1;
+      input.value = chatHistDraft;
+    }
+    return false;
+  }
+};
 
 window.onerror=function(msg,url,line){
   showMsg('JS error: '+msg+' ('+(url||'')+':'+(line||'')+')');
