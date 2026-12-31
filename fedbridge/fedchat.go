@@ -149,6 +149,11 @@ func (s *fedchatStore) addMessage(m fedchatMessage) {
 	if !ok {
 		return
 	}
+	for _, old := range s.state.History[m.Room] {
+		if old.Kind == m.Kind && old.TS == m.TS && old.Text == m.Text && old.FileID == m.FileID {
+			return
+		}
+	}
 	list := append(s.state.History[m.Room], m)
 	if len(list) > fedchatMaxHistory {
 		list = list[len(list)-fedchatMaxHistory:]
@@ -207,6 +212,10 @@ func onFedchatEvent(raw any) {
 		return
 	}
 	if env.Kind != "text" && env.Kind != "file" {
+		return
+	}
+	room, ok := fedchats.getRoom(env.Room)
+	if !ok || !room.Joined {
 		return
 	}
 	ts := env.TS
@@ -501,19 +510,24 @@ func handleFedchatFileUpload(w http.ResponseWriter, r *http.Request) {
 			if name == "" || name == "." || name == string(filepath.Separator) {
 				name = id
 			}
-			if e := unicntvFiles.add(unicntvFileMeta{
-				ID: id, Name: name, Size: n, TS: time.Now().UnixMilli(),
-				Dir: "shared", Path: path,
-			}); e != nil {
-				log.Printf("fedchat: save file meta: %v", e)
-			}
 		default:
 			part.Close()
 		}
 	}
 	room, ok := fedchats.getRoom(roomID)
 	if !ok || fileID == "" {
+		if fileID != "" {
+			_ = os.Remove(filepath.Join(unicntvFiles.dir, fileID))
+		}
 		writeUnicntvErr(w, http.StatusBadRequest, "room_id and file are required")
+		return
+	}
+	if err := unicntvFiles.add(unicntvFileMeta{
+		ID: fileID, Name: name, Size: size, TS: time.Now().UnixMilli(),
+		Dir: "shared", Path: filepath.Join(unicntvFiles.dir, fileID),
+	}); err != nil {
+		_ = os.Remove(filepath.Join(unicntvFiles.dir, fileID))
+		writeUnicntvErr(w, http.StatusInternalServerError, "save file meta: "+err.Error())
 		return
 	}
 	now := time.Now().UnixMilli()
@@ -595,7 +609,9 @@ func handleFedchatFileFetch(w http.ResponseWriter, r *http.Request) {
 		Dir: "received", Path: finalPath,
 	}
 	if err := unicntvFiles.add(meta); err != nil {
-		log.Printf("fedchat: save file meta: %v", err)
+		_ = os.Remove(finalPath)
+		writeUnicntvErr(w, http.StatusInternalServerError, "save file meta: "+err.Error())
+		return
 	}
 	writeUnicntvJSON(w, map[string]any{"ok": true, "id": meta.ID, "name": name, "size": n})
 }
