@@ -18,6 +18,7 @@ func TestFedletPagePrestoCompatible(t *testing.T) {
 		"aryterlink.html": aryterlinkHTML,
 		"plainapp.html":   plainappHTML,
 		"nav.js":          navJS,
+		"fedchat.html":    fedchatHTML,
 	}
 	cases := []struct {
 		re   string

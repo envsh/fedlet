@@ -8,6 +8,7 @@
     { path: '/fedlet/aryterlink', label: 'AryterLink' },
     { path: '/fedlet/plainapp', label: 'PlainApp' },
     { path: '/fedlet/unicntv', label: 'Unicntv' },
+    { path: '/fedlet/fedchat', label: 'FedChat' },
   ];
   var css =
     '#fedlet-nav{display:block;margin:0 0 20px}' +

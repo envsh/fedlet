@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	_ "embed"
 	"fmt"
 	"io"
 	"log"
@@ -17,7 +18,11 @@ import (
 
 	"github.com/envsh/libp2px/p2put"
 	"github.com/envsh/libp2px/unicntv"
+	pubsub "github.com/libp2p/go-libp2p-pubsub"
 )
+
+//go:embed fedchat.html
+var fedchatHTML string
 
 const (
 	fedchatTopicPrefix = "fedchat/room/"
@@ -174,6 +179,7 @@ func (s *fedchatStore) messages(roomID string, after int64, limit int) []fedchat
 
 func init() {
 	p2put.OnEvent(onFedchatEvent)
+	http.HandleFunc("/fedlet/fedchat", handleFedchatPage)
 	http.HandleFunc("/api/fedchat/rooms", handleFedchatRooms)
 	http.HandleFunc("/api/fedchat/rooms/join", handleFedchatRoomJoin)
 	http.HandleFunc("/api/fedchat/rooms/leave", handleFedchatRoomLeave)
@@ -184,8 +190,15 @@ func init() {
 	http.HandleFunc("/api/fedchat/peers", handleFedchatPeers)
 }
 
+func handleFedchatPage(w http.ResponseWriter, r *http.Request) {
+	serveAsset(w, "fedchat.html", fedchatHTML, "text/html; charset=utf-8")
+}
+
 func onFedchatEvent(raw any) {
 	data, from := extractPubsubData(raw)
+	if pm, ok := raw.(*pubsub.Message); ok && pm != nil {
+		from = pm.GetFrom().String()
+	}
 	if len(data) == 0 {
 		return
 	}
