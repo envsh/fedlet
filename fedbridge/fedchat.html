@@ -135,7 +135,7 @@ function fmtSize(n){ n=Number(n)||0; if(n<1024) return n+' B'; if(n<1048576) ret
 
 var rooms=[], currentRoom='', chatAfter=0, seenMsg={}, seenSeq={}, roomUnread={};
 var eventBusy=false, eventXhr=null, sending=false, uploading=false;
-var fetchedFiles={}, hist=[], histIdx=-1, histDraft='';
+var fetchedFiles={}, fetchingFiles={}, hist=[], histIdx=-1, histDraft='', historySeq=0;
 try {
   var histRaw=sessionStorage.getItem('fedchat_history');
   if(histRaw){
@@ -180,7 +180,7 @@ function renderMessage(msg){
     }else{
       var btn=document.createElement('button');
       btn.className='gray small'; btn.appendChild(document.createTextNode('拉取'));
-      btn.onclick=(function(m){ return function(){ fetchFile(m); }; })(msg);
+      btn.onclick=(function(m,b){ return function(){ fetchFile(m,b); }; })(msg,btn);
       div.appendChild(btn);
     }
   }else{
@@ -201,9 +201,18 @@ function addMessage(room,msg){
 function loadHistory(){
   var log=$('chat-log'); log.innerHTML='';
   if(!currentRoom){ log.appendChild(document.createTextNode('请选择或创建房间')); loadPeers(); return; }
+  var seq=++historySeq;
+  log.appendChild(document.createTextNode('加载中...'));
   seenMsg={};
   getJSON('/api/fedchat/messages?room_id='+encodeURIComponent(currentRoom)+'&limit=100',function(err,d){
-    if(err){ showMsg('加载历史失败: '+err); return; }
+    if(seq!==historySeq) return;
+    if(err){
+      log.innerHTML='';
+      log.appendChild(document.createTextNode('加载历史失败: '+err));
+      showMsg('加载历史失败: '+err);
+      return;
+    }
+    log.innerHTML='';
     var list=(d&&d.messages)?d.messages:[];
     for(var i=0;i<list.length;i++) addMessage(currentRoom,list[i]);
     if(!list.length) log.appendChild(document.createTextNode('暂无消息'));
@@ -233,7 +242,13 @@ function updateRoomHeader(){
 }
 function loadRooms(){
   getJSON('/api/fedchat/rooms',function(err,d){
-    if(err){ showMsg('加载房间失败: '+err); return; }
+    if(err){
+      $('room-list').innerHTML='';
+      $('room-list').appendChild(document.createTextNode('加载失败: '+oneLine(err)));
+      showMsg('加载房间失败: '+err);
+      setTimeout(loadRooms,2000);
+      return;
+    }
     rooms=(d&&d.rooms)?d.rooms:[];
     if(currentRoom&&!roomByID(currentRoom)) currentRoom='';
     if(!currentRoom){
@@ -325,6 +340,7 @@ function pollEvents(){
   xhr.onerror=function(){
     if(finished) return;
     finished=true; eventBusy=false; eventXhr=null;
+    $('status').innerHTML=esc(oneLine('事件流错误: network error (HTTP 0)'));
     setTimeout(pollEvents,2000);
   };
   xhr.send(null);
@@ -379,9 +395,9 @@ function sendChat(){
   if(sending||!currentRoom) return;
   var input=$('chat-input'), text=input.value;
   if(!trim(text)) return;
-  sending=true; setDisabled('chat-send',true);
+  sending=true; setDisabled('chat-send',true); $('chat-send').textContent='发送中...';
   postJSON('/api/fedchat/messages?room_id='+encodeURIComponent(currentRoom),{text:text},function(err){
-    sending=false; setDisabled('chat-send',false);
+    sending=false; setDisabled('chat-send',false); $('chat-send').textContent='发送';
     if(err){ showMsg('发送失败: '+err); return; }
     input.value=''; showMsg('');
     if(hist[hist.length-1]!==text){ hist.push(text); if(hist.length>15) hist=hist.slice(hist.length-15); saveHist(); }
@@ -398,13 +414,13 @@ function onFileSelected(){
 }
 function uploadFile(f){
   if(uploading||!currentRoom) return;
-  uploading=true; setDisabled('attach-btn',true);
+  uploading=true; setDisabled('attach-btn',true); $('attach-btn').textContent='上传中...';
   var fd=new FormData(); fd.append('room_id',currentRoom); fd.append('file',f);
   var xhr=new XMLHttpRequest();
   xhr.open('POST','/api/fedchat/files/upload',true);
   xhr.onreadystatechange=function(){
     if(xhr.readyState!==4||xhr.status===0) return;
-    uploading=false; setDisabled('attach-btn',false);
+    uploading=false; setDisabled('attach-btn',false); $('attach-btn').textContent='文件';
     var d=parseBody(xhr.responseText||'');
     if(xhr.status<200||xhr.status>=300||(d&&(d.ok===false||d.error))){
       showMsg('上传失败: '+errorMessage(xhr.status,d,'request failed')); return;
@@ -413,14 +429,23 @@ function uploadFile(f){
     else showMsg('');
     loadHistory();
   };
-  xhr.onerror=function(){ uploading=false; setDisabled('attach-btn',false); showMsg('上传失败: network error'); };
+  xhr.onerror=function(){
+    uploading=false; setDisabled('attach-btn',false); $('attach-btn').textContent='文件';
+    showMsg('上传失败: network error (HTTP 0)');
+  };
   xhr.send(fd);
 }
-function fetchFile(msg){
+function fetchFile(msg,btn){
   var fid=msg.file_id||'';
-  if(!fid||!msg.from) return;
+  if(!fid){ showMsg('拉取失败: 缺少文件 ID'); return; }
+  if(!msg.from){ showMsg('拉取失败: 缺少文件来源 peer_id'); return; }
+  if(fetchingFiles[fid]) return;
+  fetchingFiles[fid]=true;
+  if(btn){ btn.disabled=true; btn.textContent='拉取中...'; }
   showMsg('正在拉取 '+fid+' ...');
   postJSON('/api/fedchat/files/fetch',{peer_id:msg.from,file_id:fid,name:msg.name||fid},function(err){
+    delete fetchingFiles[fid];
+    if(btn){ btn.disabled=false; btn.textContent='拉取'; }
     if(err){ showMsg('拉取失败: '+err); return; }
     fetchedFiles[fid]=true; showMsg(''); loadHistory();
   });
@@ -433,13 +458,20 @@ function schedulePeers(){
   peersTimer=setTimeout(function(){ peersTimer=null; loadPeers(); },15000);
 }
 function loadPeers(){
-  if(peersBusy) return;
+  if(peersBusy){ schedulePeers(); return; }
   if(!currentRoom){ $('peers-list').innerHTML='-'; $('peers-count').innerHTML=''; schedulePeers(); return; }
   peersBusy=true;
+  $('peers-list').innerHTML='';
+  $('peers-list').appendChild(document.createTextNode('加载中...'));
   getJSON('/api/fedchat/peers?room_id='+encodeURIComponent(currentRoom),function(err,d){
     peersBusy=false;
-    if(err){ $('peers-msg').innerHTML=esc(oneLine(err)); schedulePeers(); return; }
+    if(err){
+      $('peers-msg').innerHTML=esc(oneLine(err)); $('peers-msg').title=String(err);
+      $('peers-list').innerHTML='-'; $('peers-count').innerHTML='';
+      schedulePeers(); return;
+    }
     $('peers-msg').innerHTML='';
+    $('peers-msg').title='';
     var peers=(d&&d.peers)?d.peers.slice(0):[]; peers.sort();
     $('peers-count').innerHTML=peers.length?'('+peers.length+')':'';
     var box=$('peers-list'); box.innerHTML='';
