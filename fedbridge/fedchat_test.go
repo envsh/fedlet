@@ -154,6 +154,35 @@ func TestFedchatMessagesAPI(t *testing.T) {
 	fedchatTestJSON(t, fedchatTestDo(t, http.MethodPost, "/api/fedchat/messages?room_id=r1", []byte(`{"text":"hi"}`), map[string]string{"Origin": "http://evil.example"}), http.StatusForbidden)
 }
 
+func TestDetectFedletConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PREFIX", "")
+	if got, want := detectFedletConfigDir(), filepath.Join(dir, ".config", "fedlet"); got != want {
+		t.Fatalf("config dir = %q, want %q", got, want)
+	}
+
+	base := t.TempDir()
+	t.Setenv("HOME", "/")
+	t.Setenv("PREFIX", filepath.Join(base, "usr"))
+	if err := os.MkdirAll(filepath.Join(base, "usr"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if got, want := detectFedletConfigDir(), filepath.Join(base, "home", ".config", "fedlet"); got != want {
+		t.Fatalf("termux fallback = %q, want %q", got, want)
+	}
+
+	// Termux root/su: HOME=/、无 PREFIX/XDG_*，不能落到 /.config。
+	t.Setenv("HOME", "/")
+	t.Setenv("PREFIX", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	if got := detectFedletConfigDir(); strings.HasPrefix(got, "/.config") {
+		t.Fatalf("termux root config dir = %q, must not be under /.config", got)
+	}
+}
+
 func TestFedchatFileAPI(t *testing.T) {
 	setupFedchatTest(t)
 	fedchatTestRoom(t, "r1")

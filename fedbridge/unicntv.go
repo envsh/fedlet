@@ -50,10 +50,7 @@ type unicntvDMHistory struct {
 var unicntvDMs = newUnicntvDMHistory()
 
 func unicntvDMHistoryPath() string {
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, ".config", "fedlet", "unicntv-dm.json")
-	}
-	return filepath.Join(os.TempDir(), "fedlet-unicntv-dm.json")
+	return filepath.Join(fedletConfigDir(), "unicntv-dm.json")
 }
 
 func newUnicntvDMHistory() *unicntvDMHistory {
@@ -148,10 +145,7 @@ type unicntvFileStore struct {
 var unicntvFiles = newUnicntvFileStore()
 
 func unicntvFilesDir() string {
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, ".config", "fedlet", "unicntv-files")
-	}
-	return filepath.Join(os.TempDir(), "fedlet-unicntv-files")
+	return filepath.Join(fedletConfigDir(), "unicntv-files")
 }
 
 func (s *unicntvFileStore) metaPath() string {
@@ -240,7 +234,11 @@ func (s *unicntvFileStore) saveLocked() error {
 		metas = append(metas, m)
 	}
 	sort.Slice(metas, func(i, j int) bool { return metas[i].ID < metas[j].ID })
-	return unicntvWriteJSONAtomic(s.metaPath(), metas)
+	if err := unicntvWriteJSONAtomic(s.metaPath(), metas); err != nil {
+		log.Printf("unicntv: save file meta %s: %v", s.metaPath(), err)
+		return err
+	}
+	return nil
 }
 
 func (s *unicntvFileStore) add(meta unicntvFileMeta) error {

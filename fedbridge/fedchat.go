@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,11 +79,73 @@ type fedchatStore struct {
 
 var fedchats = newFedchatStore()
 
-func fedchatStatePath() string {
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, ".config", "fedlet", "fedchat", "state.json")
+var fedletConfigDir = sync.OnceValue(detectFedletConfigDir)
+
+func detectFedletConfigDir() string {
+	var cands []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" && filepath.Clean(home) != string(filepath.Separator) {
+		cands = append(cands, filepath.Join(home, ".config", "fedlet"))
 	}
-	return filepath.Join(os.TempDir(), "fedchat-state.json")
+	if p := os.Getenv("PREFIX"); p != "" {
+		cands = append(cands, filepath.Join(p, "..", "home", ".config", "fedlet"))
+	}
+	cands = append(cands,
+		"/data/data/com.termux/files/home/.config/fedlet",
+		"/data/user/0/com.termux/files/home/.config/fedlet",
+	)
+	if runtime.GOOS == "android" {
+		if b, err := os.ReadFile("/proc/self/cmdline"); err == nil {
+			pkg := string(b)
+			if i := strings.IndexByte(pkg, 0); i >= 0 {
+				pkg = pkg[:i]
+			}
+			if i := strings.IndexByte(pkg, ':'); i >= 0 {
+				pkg = pkg[:i]
+			}
+			if pkg != "" && pkg != "." && pkg != ".." && !strings.ContainsAny(pkg, "/\\") {
+				cands = append(cands,
+					filepath.Join("/data/user", strconv.Itoa(os.Getuid()/100000), pkg, "files", ".config", "fedlet"),
+					filepath.Join("/data/user/0", pkg, "files", ".config", "fedlet"),
+					filepath.Join("/data/data", pkg, "files", ".config", "fedlet"),
+				)
+			}
+		}
+		if exe, err := os.Executable(); err == nil {
+			cands = append(cands, filepath.Join(filepath.Dir(exe), ".config", "fedlet"))
+		}
+	}
+	if t := os.Getenv("TMPDIR"); t != "" {
+		cands = append(cands, filepath.Join(t, "fedlet"))
+	}
+	cands = append(cands, filepath.Join(os.TempDir(), "fedlet"))
+	for _, dir := range cands {
+		if err := fedletWritableDir(dir); err != nil {
+			log.Printf("fedlet: config dir %s unusable: %v", dir, err)
+			continue
+		}
+		log.Printf("fedlet: config dir: %s", dir)
+		return dir
+	}
+	dir := filepath.Join(os.TempDir(), "fedlet")
+	log.Printf("fedlet: no writable config dir, fallback: %s", dir)
+	return dir
+}
+
+func fedletWritableDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".probe-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
+}
+
+func fedchatStatePath() string {
+	return filepath.Join(fedletConfigDir(), "fedchat", "state.json")
 }
 
 func newFedchatStore() *fedchatStore {
@@ -306,6 +369,7 @@ func handleFedchatRooms(w http.ResponseWriter, r *http.Request) {
 			}
 			room.Joined = true
 			if err := s.saveLocked(); err != nil {
+				log.Printf("fedchat: save state %s: %v", s.path, err)
 				writeUnicntvErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}
@@ -324,6 +388,7 @@ func handleFedchatRooms(w http.ResponseWriter, r *http.Request) {
 		}
 		s.state.Rooms[id] = room
 		if err := s.saveLocked(); err != nil {
+			log.Printf("fedchat: save state %s: %v", s.path, err)
 			writeUnicntvErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -357,6 +422,7 @@ func handleFedchatRoomJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	room.Joined = true
 	if err := s.saveLocked(); err != nil {
+		log.Printf("fedchat: save state %s: %v", s.path, err)
 		writeUnicntvErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -393,7 +459,9 @@ func handleFedchatRoomLeave(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	delete(s.state.Rooms, room.ID)
 	delete(s.state.History, room.ID)
-	_ = s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		log.Printf("fedchat: save state %s: %v", s.path, err)
+	}
 	s.mu.Unlock()
 	writeUnicntvJSON(w, map[string]any{"ok": true, "room_id": room.ID, "joined": false})
 }
