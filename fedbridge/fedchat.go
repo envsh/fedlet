@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	_ "embed"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/envsh/libp2px/p2put"
 	"github.com/envsh/libp2px/unicntv"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	"github.com/mr-tron/base58"
 )
 
 //go:embed fedchat.html
@@ -117,6 +119,11 @@ func validFedchatRoomID(id string) bool {
 		return false
 	}
 	return true
+}
+
+func fedchatRoomIDFromName(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return base58.Encode(sum[:16])
 }
 
 func (s *fedchatStore) listRooms() []*fedchatRoom {
@@ -272,19 +279,18 @@ func handleFedchatRooms(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id := strings.TrimSpace(req.RoomID)
+		name := strings.TrimSpace(req.Name)
 		if id == "" {
-			var err error
-			id, err = unicntvNewID()
-			if err != nil {
-				writeUnicntvErr(w, http.StatusInternalServerError, err.Error())
+			if name == "" {
+				writeUnicntvErr(w, http.StatusBadRequest, "name or room_id is required")
 				return
 			}
+			id = fedchatRoomIDFromName(name)
 		}
 		if !validFedchatRoomID(id) {
 			writeUnicntvErr(w, http.StatusBadRequest, "invalid room_id")
 			return
 		}
-		name := strings.TrimSpace(req.Name)
 		if name == "" {
 			name = id
 		}
@@ -295,8 +301,18 @@ func handleFedchatRooms(w http.ResponseWriter, r *http.Request) {
 		s := fedchats
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if _, exists := s.state.Rooms[id]; exists {
-			writeUnicntvErr(w, http.StatusConflict, "room already exists")
+		if room, exists := s.state.Rooms[id]; exists {
+			if strings.TrimSpace(req.RoomID) != "" {
+				writeUnicntvErr(w, http.StatusConflict, "room already exists")
+				return
+			}
+			room.Joined = true
+			if err := s.saveLocked(); err != nil {
+				writeUnicntvErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			cp := *room
+			writeUnicntvJSON(w, map[string]any{"ok": true, "room": cp})
 			return
 		}
 		if len(s.state.Rooms) >= fedchatMaxRooms {

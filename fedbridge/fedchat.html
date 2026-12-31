@@ -55,7 +55,7 @@ a:hover{text-decoration:underline}
   <div class="row">
     <input id="new-room-name" type="text" size="22" placeholder="房间名">
     <button id="create-room-btn" onclick="createRoom()">创建房间</button>
-    <input id="join-room-id" type="text" size="36" placeholder="房间 ID">
+    <input id="join-room-id" type="text" size="36" placeholder="房间名">
     <button id="join-room-btn" onclick="joinRoom()">加入房间</button>
     <span id="status" class="hint"></span>
   </div>
@@ -278,23 +278,14 @@ function createRoom(){
   });
 }
 function joinRoom(){
-  var id=trim($('join-room-id').value);
-  if(id.indexOf('fedchat/room/')===0) id=id.slice(13);
-  if(!id){ showMsg('请输入房间 ID'); return; }
+  var name=trim($('join-room-id').value);
+  if(!name){ showMsg('请输入房间名'); return; }
   setDisabled('join-room-btn',true);
-  postJSON('/api/fedchat/rooms',{room_id:id},function(err,d){
-    if(err){
-      if(err.indexOf('HTTP 409')<0){ setDisabled('join-room-btn',false); showMsg('加入失败: '+err); return; }
-      postJSON('/api/fedchat/rooms/join',{room_id:id},function(err2){
-        setDisabled('join-room-btn',false);
-        if(err2){ showMsg('加入失败: '+err2); return; }
-        $('join-room-id').value=''; showMsg(''); currentRoom=id; loadRooms();
-      });
-      return;
-    }
+  postJSON('/api/fedchat/rooms',{name:name},function(err,d){
     setDisabled('join-room-btn',false);
+    if(err){ showMsg('加入失败: '+err); return; }
     $('join-room-id').value=''; showMsg('');
-    currentRoom=d&&d.room?d.room.id:id;
+    currentRoom=d&&d.room?d.room.id:currentRoom;
     loadRooms();
   });
 }
