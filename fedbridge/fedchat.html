@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FedChat - Fedlet</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0d1117;color:#c9d1d9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;padding:20px;font-size:14px}
+h1{color:#58a6ff;font-size:20px;margin-bottom:20px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:6px;padding:16px;margin-bottom:20px}
+input,button{padding:6px 10px;margin:4px 6px 4px 0;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;font-size:13px}
+button{background:#1f6feb;border-color:#1f6feb;color:#fff;cursor:pointer}
+button:hover{background:#388bfd}
+button.gray{background:#21262d;border-color:#30363d;color:#c9d1d9}
+button.red{background:#da3633;border-color:#da3633}
+button.small{padding:2px 8px;margin:0 0 0 4px;font-size:12px}
+a{color:#58a6ff;text-decoration:none}
+a:hover{text-decoration:underline}
+.hint{color:#8b949e;font-size:12px}
+.err{color:#f85149}
+.row{margin:4px 0}
+.pane-title{font-size:12px;color:#8b949e;margin:0 0 6px}
+.chat-layout{display:table;width:100%;table-layout:fixed;margin-top:8px}
+.chat-rooms,.chat-main,.chat-peers{display:table-cell;vertical-align:top}
+.chat-rooms{width:180px;border-right:1px solid #30363d;padding-right:10px}
+.chat-main{padding:0 10px}
+.chat-peers{width:180px;padding-left:10px}
+.room-list,.peers{min-height:220px;max-height:360px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px;font-size:13px}
+.room-item{padding:4px 6px;cursor:pointer;word-wrap:break-word;word-break:break-all}
+.room-item.active{background:#1f6feb;color:#fff}
+.room-title{color:#58a6ff;font-size:14px;font-weight:600}
+.chat-log{min-height:220px;max-height:360px;overflow:auto;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;margin:8px 0;font-size:13px}
+.chat-log div{margin:2px 0;word-wrap:break-word;word-break:break-all}
+.chat-log div.self{color:#a5d6ff}
+.peers{font-family:'SF Mono','Consolas','Liberation Mono',monospace;font-size:12px}
+.peers div{margin:2px 0;word-wrap:break-word;word-break:break-all}
+#page-msg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-o-text-overflow:ellipsis}
+@media (max-width:700px){
+  body{padding:10px}
+  .card{padding:12px}
+  .chat-layout,.chat-rooms,.chat-main,.chat-peers{display:block;width:auto;padding:0}
+  .chat-rooms,.chat-peers{margin-top:10px;border:0}
+}
+</style>
+</head>
+<body>
+<h1>FedChat</h1>
+<div id="fedlet-nav"></div>
+<script src="/fedlet/nav.js" defer></script>
+
+<div id="page-msg" class="err" style="margin-bottom:12px"></div>
+
+<div class="card">
+  <div class="row">
+    <input id="new-room-name" type="text" size="22" placeholder="房间名">
+    <button id="create-room-btn" onclick="createRoom()">创建房间</button>
+    <input id="join-room-id" type="text" size="36" placeholder="房间 ID">
+    <button id="join-room-btn" onclick="joinRoom()">加入房间</button>
+    <span id="status" class="hint"></span>
+  </div>
+  <div class="chat-layout">
+    <div class="chat-rooms">
+      <div class="pane-title">房间</div>
+      <div id="room-list" class="room-list">加载中...</div>
+    </div>
+    <div class="chat-main">
+      <div class="row">
+        <span id="room-title" class="room-title">未选择房间</span>
+        <span id="room-topic" class="hint"></span>
+        <button id="leave-room-btn" class="red" onclick="leaveRoom()">离开房间</button>
+        <input id="file-input" type="file" style="display:none" onchange="onFileSelected()">
+        <button id="attach-btn" class="gray" onclick="pickFile()">文件</button>
+      </div>
+      <div id="chat-log" class="chat-log"></div>
+      <div class="row">
+        <input id="chat-input" type="text" size="60" placeholder="消息，Enter 发送，↑↓ 历史" onkeydown="onInputKey(event)">
+        <button id="chat-send" onclick="sendChat()">发送</button>
+      </div>
+    </div>
+    <div class="chat-peers">
+      <div class="pane-title">成员 <span id="peers-count" class="hint"></span></div>
+      <div id="peers-msg" class="err"></div>
+      <div id="peers-list" class="peers">-</div>
+    </div>
+  </div>
+</div>
+
+<script>
+function $(id){ return document.getElementById(id); }
+function trim(s){ return String(s==null?'':s).replace(/^\s+|\s+$/g,''); }
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function oneLine(s){ s=String(s==null?'':s).replace(/[\r\n]+/g,' ').replace(/\s+/g,' '); return s.length>200?s.slice(0,197)+'...':s; }
+function parseBody(t){ if(!t) return null; try{ return JSON.parse(t); }catch(e){ return t; } }
+function setDisabled(id,on){ var el=$(id); if(el) el.disabled=!!on; }
+function showMsg(m){ var el=$('page-msg'); if(m){ el.innerHTML=esc(oneLine(m)); el.title=String(m); } else { el.innerHTML=''; el.title=''; } }
+function statusLabel(s){ return s?('HTTP '+s):'network error (HTTP 0)'; }
+function restError(d,fallback){
+  if(d&&typeof d==='object'){
+    if(d.error) return String(d.error);
+    if(d.message) return String(d.message);
+    if(d.ok===false) return fallback||'request failed';
+  }else if(typeof d==='string'&&d){
+    return d.length>300?d.slice(0,300)+'...':d;
+  }
+  return '';
+}
+function errorMessage(s,d,fallback){ var m=restError(d,fallback); return statusLabel(s)+(m?': '+m:(fallback?': '+fallback:'')); }
+function request(method,url,body,headers,cb){
+  var xhr=new XMLHttpRequest(), done=false;
+  function finish(err,data,status){ if(done) return; done=true; cb(err,data,status); }
+  xhr.open(method,url,true);
+  if(headers){ for(var k in headers){ if(headers.hasOwnProperty(k)) xhr.setRequestHeader(k,headers[k]); } }
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4||done||xhr.status===0) return;
+    var d=parseBody(xhr.responseText||''), err=null;
+    if(xhr.status<200||xhr.status>=300) err=errorMessage(xhr.status,d,'request failed');
+    else if(d&&typeof d==='object'&&(d.ok===false||d.error)) err=errorMessage(xhr.status,d,'request failed');
+    finish(err,d,xhr.status);
+  };
+  xhr.onerror=function(){ finish(statusLabel(0),null,0); };
+  xhr.send(body||null);
+}
+function getJSON(url,cb){ request('GET',url,null,null,cb); }
+function postJSON(url,obj,cb){ request('POST',url,JSON.stringify(obj||{}),{'Content-Type':'application/json'},cb); }
+function fmtTime(ms){
+  if(!ms||ms<=0) return '';
+  var d=new Date(ms); if(isNaN(d.getTime())) return '';
+  function p(n){ return (n<10?'0':'')+n; }
+  return p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+}
+function fmtFull(ms){ var d=new Date(ms); return isNaN(d.getTime())?'':d.toLocaleString(); }
+function shortID(s){ s=String(s||''); return s.length>14?s.slice(0,6)+'…'+s.slice(-6):(s||'?'); }
+function fmtSize(n){ n=Number(n)||0; if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(1)+' KB'; return (n/1048576).toFixed(1)+' MB'; }
+
+var rooms=[], currentRoom='', chatAfter=0, seenMsg={}, seenSeq={}, roomUnread={};
+var eventBusy=false, eventXhr=null, sending=false, uploading=false;
+var fetchedFiles={}, hist=[], histIdx=-1, histDraft='';
+try {
+  var histRaw=sessionStorage.getItem('fedchat_history');
+  if(histRaw){
+    var arr=JSON.parse(histRaw);
+    if(Object.prototype.toString.call(arr)==='[object Array]'){
+      for(var hi=0;hi<arr.length;hi++){ if(typeof arr[hi]==='string') hist.push(arr[hi]); }
+      if(hist.length>15) hist=hist.slice(hist.length-15);
+    }
+  }
+} catch(e){}
+function saveHist(){ try{ sessionStorage.setItem('fedchat_history',JSON.stringify(hist)); }catch(e){} }
+
+function roomByID(id){
+  for(var i=0;i<rooms.length;i++){ if(rooms[i].id===id) return rooms[i]; }
+  return null;
+}
+function joinedTopics(){
+  var out=[];
+  for(var i=0;i<rooms.length;i++){ if(rooms[i].joined) out.push('fedchat/room/'+rooms[i].id); }
+  return out;
+}
+function msgKey(room,msg){
+  return room+'|'+(msg.kind||'text')+'|'+(msg.text||'')+'|'+(msg.file_id||'')+'|'+(msg.ts||'');
+}
+function renderMessage(msg){
+  var log=$('chat-log'), div=document.createElement('div');
+  div.className='msg'+(msg.self?' self':'');
+  var t=fmtTime(msg.ts);
+  var prefix=(t?t+' ':'')+shortID(msg.from)+(msg.self?' (我)':'');
+  var head=document.createElement('span');
+  head.className='hint'; head.appendChild(document.createTextNode(prefix+' '));
+  div.appendChild(head);
+  if(msg.kind==='file'){
+    var fid=msg.file_id||'';
+    div.appendChild(document.createTextNode('[文件] '+(msg.name||fid)+' ('+fmtSize(msg.size)+') '));
+    if(msg.self||fetchedFiles[fid]){
+      var a=document.createElement('a');
+      a.href='/api/fedchat/files/download?id='+encodeURIComponent(fid);
+      a.setAttribute('download',msg.name||fid);
+      a.appendChild(document.createTextNode('下载'));
+      div.appendChild(a);
+    }else{
+      var btn=document.createElement('button');
+      btn.className='gray small'; btn.appendChild(document.createTextNode('拉取'));
+      btn.onclick=(function(m){ return function(){ fetchFile(m); }; })(msg);
+      div.appendChild(btn);
+    }
+  }else{
+    div.appendChild(document.createTextNode(msg.text||''));
+  }
+  if(msg.ts) div.title=fmtFull(msg.ts);
+  log.appendChild(div);
+  while(log.childNodes.length>300) log.removeChild(log.firstChild);
+  log.scrollTop=log.scrollHeight;
+}
+function addMessage(room,msg){
+  var key=msgKey(room,msg);
+  if(seenMsg[key]) return;
+  seenMsg[key]=true;
+  if(room===currentRoom) renderMessage(msg);
+  else { roomUnread[room]=(roomUnread[room]||0)+1; renderRooms(); }
+}
+function loadHistory(){
+  var log=$('chat-log'); log.innerHTML='';
+  if(!currentRoom){ log.appendChild(document.createTextNode('请选择或创建房间')); loadPeers(); return; }
+  seenMsg={};
+  getJSON('/api/fedchat/messages?room_id='+encodeURIComponent(currentRoom)+'&limit=100',function(err,d){
+    if(err){ showMsg('加载历史失败: '+err); return; }
+    var list=(d&&d.messages)?d.messages:[];
+    for(var i=0;i<list.length;i++) addMessage(currentRoom,list[i]);
+    if(!list.length) log.appendChild(document.createTextNode('暂无消息'));
+    loadPeers();
+  });
+}
+function renderRooms(){
+  var box=$('room-list'); box.innerHTML='';
+  if(!rooms.length){ box.appendChild(document.createTextNode('无房间')); return; }
+  for(var i=0;i<rooms.length;i++){
+    var r=rooms[i], div=document.createElement('div');
+    div.className='room-item'+(r.id===currentRoom?' active':'');
+    var label=document.createElement('span');
+    label.textContent=(r.joined?'● ':'○ ')+r.name+(roomUnread[r.id]?' ('+roomUnread[r.id]+')':'');
+    div.appendChild(label);
+    div.onclick=(function(id){ return function(){ switchRoom(id); }; })(r.id);
+    box.appendChild(div);
+  }
+}
+function updateRoomHeader(){
+  var r=currentRoom?roomByID(currentRoom):null;
+  $('room-title').textContent=r?r.name:'未选择房间';
+  $('room-topic').textContent=r?r.topic:'';
+  setDisabled('leave-room-btn',!r);
+  setDisabled('chat-send',!r);
+  setDisabled('attach-btn',!r);
+}
+function loadRooms(){
+  getJSON('/api/fedchat/rooms',function(err,d){
+    if(err){ showMsg('加载房间失败: '+err); return; }
+    rooms=(d&&d.rooms)?d.rooms:[];
+    if(currentRoom&&!roomByID(currentRoom)) currentRoom='';
+    if(!currentRoom){
+      for(var i=0;i<rooms.length;i++){ if(rooms[i].joined){ currentRoom=rooms[i].id; break; } }
+    }
+    if(currentRoom) delete roomUnread[currentRoom];
+    renderRooms(); updateRoomHeader(); loadHistory(); restartEvents();
+  });
+}
+function switchRoom(id){
+  if(!roomByID(id)) return;
+  currentRoom=id; delete roomUnread[id];
+  renderRooms(); updateRoomHeader();
+  seenMsg={}; $('chat-log').innerHTML='';
+  loadHistory(); restartEvents();
+}
+function createRoom(){
+  var name=trim($('new-room-name').value);
+  if(!name){ showMsg('请输入房间名'); return; }
+  setDisabled('create-room-btn',true);
+  postJSON('/api/fedchat/rooms',{name:name},function(err,d){
+    setDisabled('create-room-btn',false);
+    if(err){ showMsg('创建失败: '+err); return; }
+    $('new-room-name').value=''; showMsg('');
+    currentRoom=d&&d.room?d.room.id:currentRoom;
+    loadRooms();
+  });
+}
+function joinRoom(){
+  var id=trim($('join-room-id').value);
+  if(id.indexOf('fedchat/room/')===0) id=id.slice(13);
+  if(!id){ showMsg('请输入房间 ID'); return; }
+  setDisabled('join-room-btn',true);
+  postJSON('/api/fedchat/rooms',{room_id:id},function(err,d){
+    if(err){
+      postJSON('/api/fedchat/rooms/join',{room_id:id},function(err2){
+        setDisabled('join-room-btn',false);
+        if(err2){ showMsg('加入失败: '+err2); return; }
+        $('join-room-id').value=''; showMsg(''); currentRoom=id; loadRooms();
+      });
+      return;
+    }
+    setDisabled('join-room-btn',false);
+    $('join-room-id').value=''; showMsg('');
+    currentRoom=d&&d.room?d.room.id:id;
+    loadRooms();
+  });
+}
+function leaveRoom(){
+  if(!currentRoom) return;
+  var id=currentRoom;
+  setDisabled('leave-room-btn',true);
+  postJSON('/api/fedchat/rooms/leave',{room_id:id},function(err){
+    setDisabled('leave-room-btn',false);
+    if(err){ showMsg('离开失败: '+err); return; }
+    delete roomUnread[id]; currentRoom=''; showMsg('');
+    loadRooms();
+  });
+}
+function restartEvents(){
+  if(eventXhr){ try{ eventXhr.abort(); }catch(e){} }
+  eventXhr=null; eventBusy=false; pollEvents();
+}
+function pollEvents(){
+  if(eventBusy) return;
+  var topics=joinedTopics();
+  if(!topics.length){ $('status').innerHTML='未加入房间'; setTimeout(pollEvents,1000); return; }
+  eventBusy=true;
+  var xhr=new XMLHttpRequest(); eventXhr=xhr;
+  var url='/p2pin/events?topic='+encodeURIComponent(topics.join(','));
+  if(chatAfter>0) url+='&after='+chatAfter;
+  xhr.open('GET',url,true);
+  var finished=false;
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4||finished||xhr.status===0) return;
+    finished=true; eventBusy=false; eventXhr=null;
+    if(xhr.status<200||xhr.status>=300){
+      $('status').innerHTML=esc(oneLine('事件流错误: '+errorMessage(xhr.status,parseBody(xhr.responseText||''),'request failed')));
+      setTimeout(pollEvents,2000); return;
+    }
+    var lines=(xhr.responseText||'').split('\n');
+    for(var i=0;i<lines.length;i++){
+      var line=trim(lines[i]); if(!line) continue;
+      try{ handleEvent(JSON.parse(line)); }catch(e){}
+    }
+    $('status').innerHTML='监听中 · '+topics.length+' 个房间';
+    setTimeout(pollEvents,200);
+  };
+  xhr.onerror=function(){
+    if(finished) return;
+    finished=true; eventBusy=false; eventXhr=null;
+    setTimeout(pollEvents,2000);
+  };
+  xhr.send(null);
+}
+function handleEvent(ev){
+  if(!ev||typeof ev!=='object'||ev.event==='timeout') return;
+  var eid=ev.event_id||0;
+  if(eid>chatAfter) chatAfter=eid;
+  if(ev.Type!=='pubsub'&&ev.type!=='pubsub') return;
+  var topic=ev.Topic||ev.topic||'';
+  if(topic.indexOf('fedchat/room/')!==0) return;
+  var val=ev.Value||ev.value||{};
+  var raw=val.data||'', from=val.from||'', seq=val.seqno||'';
+  var env=null;
+  try{ env=JSON.parse(raw); }catch(e){}
+  if(!env||typeof env!=='object'||env.v!==1) return;
+  if(env.kind!=='text'&&env.kind!=='file') return;
+  var room=topic.slice(13);
+  if(!roomByID(room)) return;
+  if(seq){
+    var key=from+':'+seq;
+    if(seenSeq[key]) return;
+    seenSeq[key]=true;
+  }
+  addMessage(room,{
+    kind:env.kind, room:room, from:from,
+    ts:Number(env.ts)||Math.floor(eid/1000000),
+    text:env.text||'', file_id:env.file_id||'',
+    name:env.name||'', size:Number(env.size)||0
+  });
+}
+function onInputKey(e){
+  var key=e.keyCode||e.which;
+  if(key===13){ sendChat(); return; }
+  if(key===38||key===40){
+    if(!hist.length) return;
+    e.preventDefault();
+    var input=$('chat-input');
+    if(key===38){
+      if(histIdx<0){ histDraft=input.value; histIdx=hist.length-1; }
+      else if(histIdx>0) histIdx--;
+      input.value=hist[histIdx];
+    }else{
+      if(histIdx<0) return;
+      if(histIdx<hist.length-1) histIdx++;
+      else { histIdx=-1; input.value=histDraft; return; }
+      input.value=hist[histIdx];
+    }
+  }
+}
+function sendChat(){
+  if(sending||!currentRoom) return;
+  var input=$('chat-input'), text=input.value;
+  if(!trim(text)) return;
+  sending=true; setDisabled('chat-send',true);
+  postJSON('/api/fedchat/messages?room_id='+encodeURIComponent(currentRoom),{text:text},function(err){
+    sending=false; setDisabled('chat-send',false);
+    if(err){ showMsg('发送失败: '+err); return; }
+    input.value=''; showMsg('');
+    if(hist[hist.length-1]!==text){ hist.push(text); if(hist.length>15) hist=hist.slice(hist.length-15); saveHist(); }
+    histIdx=-1; histDraft='';
+    loadHistory();
+  });
+}
+function pickFile(){ if(currentRoom) $('file-input').click(); }
+function onFileSelected(){
+  var el=$('file-input');
+  if(!el.files||!el.files.length) return;
+  var f=el.files[0]; el.value='';
+  uploadFile(f);
+}
+function uploadFile(f){
+  if(uploading||!currentRoom) return;
+  uploading=true; setDisabled('attach-btn',true);
+  var fd=new FormData(); fd.append('room_id',currentRoom); fd.append('file',f);
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/fedchat/files/upload',true);
+  xhr.onreadystatechange=function(){
+    if(xhr.readyState!==4||xhr.status===0) return;
+    uploading=false; setDisabled('attach-btn',false);
+    var d=parseBody(xhr.responseText||'');
+    if(xhr.status<200||xhr.status>=300||(d&&(d.ok===false||d.error))){
+      showMsg('上传失败: '+errorMessage(xhr.status,d,'request failed')); return;
+    }
+    if(d&&d.publish_error) showMsg('文件已上传，但发布到房间失败: '+d.publish_error);
+    else showMsg('');
+    loadHistory();
+  };
+  xhr.onerror=function(){ uploading=false; setDisabled('attach-btn',false); showMsg('上传失败: network error'); };
+  xhr.send(fd);
+}
+function fetchFile(msg){
+  var fid=msg.file_id||'';
+  if(!fid||!msg.from) return;
+  showMsg('正在拉取 '+fid+' ...');
+  postJSON('/api/fedchat/files/fetch',{peer_id:msg.from,file_id:fid,name:msg.name||fid},function(err){
+    if(err){ showMsg('拉取失败: '+err); return; }
+    fetchedFiles[fid]=true; showMsg(''); loadHistory();
+  });
+}
+var peersTimer=null, peersBusy=false;
+function stopPeers(){ if(peersTimer){ clearTimeout(peersTimer); peersTimer=null; } }
+function schedulePeers(){
+  stopPeers();
+  if(document.hidden===true) return;
+  peersTimer=setTimeout(function(){ peersTimer=null; loadPeers(); },15000);
+}
+function loadPeers(){
+  if(peersBusy) return;
+  if(!currentRoom){ $('peers-list').innerHTML='-'; $('peers-count').innerHTML=''; schedulePeers(); return; }
+  peersBusy=true;
+  getJSON('/api/fedchat/peers?room_id='+encodeURIComponent(currentRoom),function(err,d){
+    peersBusy=false;
+    if(err){ $('peers-msg').innerHTML=esc(oneLine(err)); schedulePeers(); return; }
+    $('peers-msg').innerHTML='';
+    var peers=(d&&d.peers)?d.peers.slice(0):[]; peers.sort();
+    $('peers-count').innerHTML=peers.length?'('+peers.length+')':'';
+    var box=$('peers-list'); box.innerHTML='';
+    if(!peers.length) box.appendChild(document.createTextNode('暂无成员 (0 peers)'));
+    else for(var i=0;i<peers.length;i++){
+      var row=document.createElement('div');
+      row.textContent=shortID(peers[i]); row.title=peers[i];
+      box.appendChild(row);
+    }
+    schedulePeers();
+  });
+}
+loadRooms();
+</script>
+</body>
+</html>
