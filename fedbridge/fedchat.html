@@ -154,7 +154,7 @@ function roomByID(id){
 }
 function joinedTopics(){
   var out=[];
-  for(var i=0;i<rooms.length;i++){ if(rooms[i].joined) out.push('fedchat/room/'+rooms[i].id); }
+  for(var i=0;i<rooms.length;i++){ if(rooms[i].joined) out.push(rooms[i].id); }
   return out;
 }
 function msgKey(room,msg){
@@ -235,7 +235,7 @@ function renderRooms(){
 function updateRoomHeader(){
   var r=currentRoom?roomByID(currentRoom):null;
   $('room-title').textContent=r?r.name:'未选择房间';
-  $('room-topic').textContent=r?r.topic:'';
+  $('room-topic').textContent=r?r.id:'';
   setDisabled('leave-room-btn',!r);
   setDisabled('chat-send',!r);
   setDisabled('attach-btn',!r);
@@ -343,14 +343,13 @@ function handleEvent(ev){
   if(eid>chatAfter) chatAfter=eid;
   if(ev.Type!=='pubsub'&&ev.type!=='pubsub') return;
   var topic=ev.Topic||ev.topic||'';
-  if(topic.indexOf('fedchat/room/')!==0) return;
   var val=ev.Value||ev.value||{};
   var raw=val.data||'', from=val.from||'', seq=val.seqno||'';
   var env=null;
   try{ env=JSON.parse(raw); }catch(e){}
   if(!env||typeof env!=='object'||env.v!==1) return;
   if(env.kind!=='text'&&env.kind!=='file') return;
-  var room=topic.slice(13);
+  var room=topic;
   if(!roomByID(room)) return;
   if(seq){
     var key=from+':'+seq;

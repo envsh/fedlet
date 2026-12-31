@@ -68,7 +68,7 @@ func fedchatTestRoom(t *testing.T, id string) {
 	now := time.Now().UnixMilli()
 	fedchats.mu.Lock()
 	fedchats.state.Rooms[id] = &fedchatRoom{
-		ID: id, Name: id, Topic: fedchatTopicPrefix + id,
+		ID: id, Name: id,
 		Joined: true, Created: now, LastTS: now,
 	}
 	fedchats.mu.Unlock()
@@ -89,7 +89,7 @@ func TestFedchatRoomsAPI(t *testing.T) {
 		t.Fatalf("missing room: %v", d)
 	}
 	id, _ := room["id"].(string)
-	if !validFedchatRoomID(id) || room["topic"] != fedchatTopicPrefix+id || room["joined"] != true || room["name"] != "大厅" {
+	if !validFedchatRoomID(id) || room["joined"] != true || room["name"] != "大厅" {
 		t.Fatalf("room = %v", room)
 	}
 
@@ -117,7 +117,7 @@ func TestFedchatMessagesAPI(t *testing.T) {
 
 	env1, _ := json.Marshal(fedchatEnvelope{V: 1, Kind: "text", Room: "r1", Text: "hello", TS: now})
 	onFedchatEvent(p2put.Event{Type: "pubsub", Value: p2put.PubsubEvent{
-		Topic: fedchatTopicPrefix + "r1", Data: string(env1), From: "peerA",
+		Topic: "r1", Data: string(env1), From: "peerA",
 	}})
 
 	fullPeer := "12D3KooWRpJ4EQ41ogMaxoef4eu2L9GNzM4BRQ5FweH3eGiazF3p"

@@ -27,7 +27,6 @@ import (
 var fedchatHTML string
 
 const (
-	fedchatTopicPrefix = "fedchat/room/"
 	fedchatMaxRooms    = 64
 	fedchatMaxHistory  = 500
 	fedchatMaxText     = 64 << 10
@@ -37,7 +36,6 @@ const (
 type fedchatRoom struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
-	Topic   string `json:"topic"`
 	Joined  bool   `json:"joined"`
 	Created int64  `json:"created"`
 	LastTS  int64  `json:"last_ts"`
@@ -247,7 +245,7 @@ func fedchatPublish(room *fedchatRoom, env fedchatEnvelope) error {
 	if err != nil {
 		return err
 	}
-	err = publishBytes(room.Topic, data)
+	err = publishBytes(room.ID, data)
 	if err != nil && strings.Contains(err.Error(), "no peers") {
 		return nil
 	}
@@ -321,7 +319,7 @@ func handleFedchatRooms(w http.ResponseWriter, r *http.Request) {
 		}
 		now := time.Now().UnixMilli()
 		room := &fedchatRoom{
-			ID: id, Name: name, Topic: fedchatTopicPrefix + id,
+			ID: id, Name: name,
 			Joined: true, Created: now, LastTS: now,
 		}
 		s.state.Rooms[id] = room
@@ -384,16 +382,18 @@ func handleFedchatRoomLeave(w http.ResponseWriter, r *http.Request) {
 		writeUnicntvErr(w, http.StatusNotFound, "room not found")
 		return
 	}
-	if err := p2put.LeaveTopic(room.Topic); err != nil {
+	if err := p2put.UnsubscribeTopic(room.ID); err != nil {
+		log.Printf("fedchat: unsubscribe %s: %v", room.ID, err)
+	}
+	if err := p2put.LeaveTopic(room.ID); err != nil {
 		writeUnicntvErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	s := fedchats
 	s.mu.Lock()
-	if cur, ok := s.state.Rooms[room.ID]; ok {
-		cur.Joined = false
-		_ = s.saveLocked()
-	}
+	delete(s.state.Rooms, room.ID)
+	delete(s.state.History, room.ID)
+	_ = s.saveLocked()
 	s.mu.Unlock()
 	writeUnicntvJSON(w, map[string]any{"ok": true, "room_id": room.ID, "joined": false})
 }
@@ -676,7 +676,7 @@ func handleFedchatPeers(w http.ResponseWriter, r *http.Request) {
 	}
 	peers := []string{}
 	for _, entry := range p2put.CollectTopics() {
-		if entry.Topic == room.Topic {
+		if entry.Topic == room.ID {
 			peers = entry.Peers
 			break
 		}
