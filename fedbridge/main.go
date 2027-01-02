@@ -215,14 +215,13 @@ func main() {
 
 	defer DDLog.ExitFlush()
 
-	if err := initWebpush(); err != nil {
-		log.Println(err)
-	}
-
 	fbvirtun.VlanPfx = vlanpfx
 
 	fbvirtun.InitVirTun(cfg.KeyFile)
 	defer fbvirtun.CleanupDarwinRoutes()
+	if err := initWebpush(); err != nil {
+		log.Println(err)
+	}
 	go runSoftunMain(mypeerid)
 	go runSoftunPhyport(9559) // 9339+2
 

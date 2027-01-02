@@ -26,8 +26,7 @@ type webpushConfig struct {
 }
 
 func webpushConfigPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "fedlet", "webpush.json")
+	return filepath.Join(fedletConfigDir(), "webpush.json")
 }
 
 func loadWebpushConfig() *webpushConfig {

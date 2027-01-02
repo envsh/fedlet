@@ -81,9 +81,23 @@ var fedchats = newFedchatStore()
 
 var fedletConfigDir = sync.OnceValue(detectFedletConfigDir)
 
+// fedletHomeDir 返回最终用户 home：sudo 启动时用 SUDO_USER 推导调用者 home，
+// 避免 sudo 把 HOME 改成 /var/root 后配置路径错位。
+func fedletHomeDir() string {
+	if su := os.Getenv("SUDO_USER"); su != "" && !strings.ContainsAny(su, "/\\") {
+		for _, h := range []string{"/Users/" + su, "/home/" + su} {
+			if fi, err := os.Stat(h); err == nil && fi.IsDir() {
+				return h
+			}
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}
+
 func detectFedletConfigDir() string {
 	var cands []string
-	if home, err := os.UserHomeDir(); err == nil && home != "" && filepath.Clean(home) != string(filepath.Separator) {
+	if home := fedletHomeDir(); home != "" && filepath.Clean(home) != string(filepath.Separator) {
 		cands = append(cands, filepath.Join(home, ".config", "fedlet"))
 	}
 	if p := os.Getenv("PREFIX"); p != "" {
@@ -132,6 +146,11 @@ func detectFedletConfigDir() string {
 }
 
 func fedletWritableDir(dir string) error {
+	if os.Geteuid() == 0 {
+		// root 启动阶段（mac u+s/sudo、Termux sudo）只推导路径，不在降权前创建 root 属主目录；
+		// 真正 MkdirAll 留到降权后的首次写盘。
+		return nil
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
