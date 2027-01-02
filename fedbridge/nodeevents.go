@@ -41,6 +41,7 @@ func (b *nodeEventBus) Emit(typ string, v any) {
 
 // onBootReady 原 bootready 检测循环的内联逻辑,抽为事件回调。
 func onBootReady(v any) {
+	checkMainNonRoot("bootready.before")
 	peerID, _ := v.(string)
 	if peerID == "" || fbvirtun.Tunov == nil {
 		return
@@ -70,6 +71,7 @@ func onBootReady(v any) {
 	} else {
 		log.Printf("virtun: IPv6 not available (kernel disabled), skipping")
 	}
+	checkMainNonRoot("bootready.after")
 }
 
 // onTargetPeer 只做动作;检测与 log 保留在 waitPeerCome。

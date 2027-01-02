@@ -126,6 +126,12 @@ a32:
 	CGO_LDFLAGS="$(ARMV7_SYSROOT_LDFLAGS) $(ARMV7_VCPKG_LDFLAGS) " \
 	go build -v -tags curlrt,curlfp,nodht,nopubsub,nowatchdog $(ANET_LDFLAGS) -o $(BINARY).arm32
 
+tunhelper-a64:
+	cd ../libp2px && CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -v -o "$(CURDIR)/tunhelper.arm64" ./cmd/tunhelper
+
+tunhelper-a32:
+	cd ../libp2px && CGO_ENABLED=0 GOOS=android GOARCH=arm GOARM=7 go build -v -o "$(CURDIR)/tunhelper.arm32" ./cmd/tunhelper
+
 a64so:
 	CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
 	CC=$(LLVM_DIR)/bin/clang \

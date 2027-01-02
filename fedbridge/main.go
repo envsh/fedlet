@@ -144,6 +144,7 @@ func publishBytes(channel string, data []byte) error {
 var DDLog = dlog.DDLog
 
 func main() {
+	checkMainStartup()
 	cfg, p2putFs := p2put.ConfigFlags()
 	cfg.Dht = false
 
@@ -218,7 +219,12 @@ func main() {
 	fbvirtun.VlanPfx = vlanpfx
 
 	fbvirtun.InitVirTun(cfg.KeyFile)
-	defer fbvirtun.CleanupDarwinRoutes()
+	defer func() {
+		checkMainNonRoot("cleanup.before")
+		fbvirtun.CleanupDarwinRoutes()
+		checkMainNonRoot("cleanup.after")
+	}()
+	checkMainNonRoot("main.after-init")
 	if err := initWebpush(); err != nil {
 		log.Println(err)
 	}
